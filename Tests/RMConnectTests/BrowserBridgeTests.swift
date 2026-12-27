@@ -111,7 +111,7 @@ struct BrowserBridgeTests {
         let decodedHealth = try JSONDecoder().decode(BridgeHealthResponse.self, from: healthData)
         #expect(decodedHealth.ok)
         #expect(decodedHealth.app == "RM Connect")
-        #expect(decodedHealth.version == "3.0.0")
+        #expect(decodedHealth.version == "3.1.0")
 
         let grabURL = try #require(URL(string: "http://127.0.0.1:\(port)/grab"))
         var extReq = URLRequest(url: grabURL)
@@ -218,6 +218,55 @@ struct BrowserBridgeTests {
         if let cookiePath = service.extensionCookiesPath {
             try? FileManager.default.removeItem(atPath: cookiePath)
         }
+    }
+
+    @Test("v3.1 defaults include fast 8-fragment speed, background auto-start, sequential queue, and follow unlock")
+    @MainActor
+    func v31QueueAndCreatorUnlock() {
+        let suiteName = "RMConnectTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let service = YTDLPService(
+            toolPaths: ToolPaths(ytDlpPath: "/nonexistent/yt-dlp", ffmpegPath: "/nonexistent/ffmpeg"),
+            defaults: defaults,
+            startBrowserBridge: false
+        )
+
+        #expect(service.launchAtLogin == true)
+        #expect(service.customization.concurrentFragments == 8)
+        #expect(service.hasUnlockedCreatorGate == false)
+        #expect(service.currentBridgeHealth().version == "3.1.0")
+
+        service.completeCreatorUnlock()
+        #expect(service.hasUnlockedCreatorGate == true)
+        #expect(service.isWelcomeGatePresented == false)
+
+        let ytThumb = QueuedGrabRequest.quickThumbnailURL(for: "https://youtu.be/dQw4w9WgXcQ")
+        #expect(ytThumb == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+        #expect(QueuedGrabRequest.quickPlatformName(for: "https://www.instagram.com/reel/abc/") == "Instagram")
+
+        let item1 = QueuedGrabRequest(
+            url: "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            preset: .hd1080,
+            sourceLabel: "Extension",
+            thumbnailURL: QueuedGrabRequest.quickThumbnailURL(for: "https://www.youtube.com/watch?v=jNQXAC9IVRw"),
+            platform: QueuedGrabRequest.quickPlatformName(for: "https://www.youtube.com/watch?v=jNQXAC9IVRw")
+        )
+        let item2 = QueuedGrabRequest(
+            url: "https://www.instagram.com/reel/abc/",
+            preset: .bestMP4,
+            sourceLabel: "RM Connect",
+            pageTitle: "Second Reel",
+            platform: "Instagram"
+        )
+        service.enqueuePreparedItem(item1)
+        service.enqueuePreparedItem(item2)
+        #expect(service.downloadQueue.count == 2)
+        service.moveQueuedItemUp(id: item2.id)
+        #expect(service.downloadQueue.first?.id == item2.id)
+        #expect(service.currentBridgeHealth().queueItems?.count == 2)
+        #expect(service.currentBridgeHealth().queueItems?.last?.thumbnailURL == "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg")
     }
 }
 

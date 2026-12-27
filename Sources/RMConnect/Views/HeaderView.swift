@@ -30,7 +30,7 @@ struct HeaderView: View {
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(palette.textPrimary)
 
-                Text("3.0")
+                Text("3.1")
                     .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
                     .foregroundStyle(palette.accentForeground)
                     .padding(.horizontal, 5)

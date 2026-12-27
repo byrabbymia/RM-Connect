@@ -34,8 +34,10 @@ struct ProgressCard: View {
             if !service.downloadQueue.isEmpty {
                 BrowserQueuePanel(
                     items: service.downloadQueue,
+                    thumbnails: service.queueThumbnails,
                     canStartNextNow: !service.stage.isActive,
                     onStartNext: { service.startNextQueuedItemNow() },
+                    onMoveUp: { service.moveQueuedItemUp(id: $0) },
                     onRemove: { service.removeQueuedItem(id: $0) },
                     onClearAll: { service.clearQueue() }
                 )
@@ -326,8 +328,10 @@ private struct OpenFolderButton: View {
 
 private struct BrowserQueuePanel: View {
     let items: [QueuedGrabRequest]
+    let thumbnails: [UUID: NSImage]
     let canStartNextNow: Bool
     let onStartNext: () -> Void
+    let onMoveUp: (UUID) -> Void
     let onRemove: (UUID) -> Void
     let onClearAll: () -> Void
 
@@ -340,7 +344,7 @@ private struct BrowserQueuePanel: View {
                     Image(systemName: "tray.full.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(palette.accent)
-                    Text("QUEUE (\(items.count))")
+                    Text("UP NEXT QUEUE (\(items.count))")
                         .font(.system(size: 10, weight: .bold))
                         .tracking(0.8)
                         .foregroundStyle(palette.textSecondary)
@@ -361,40 +365,93 @@ private struct BrowserQueuePanel: View {
                     .foregroundStyle(palette.textMuted)
             }
 
-            ForEach(items) { item in
-                HStack(spacing: 8) {
-                    Text(item.preset.shortLabel)
-                        .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(palette.accentForeground)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(palette.accent))
+            ScrollView {
+                LazyVStack(spacing: 5) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        HStack(spacing: 8) {
+                            Text("#\(index + 1)")
+                                .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+                                .foregroundStyle(palette.textMuted)
+                                .frame(width: 22, alignment: .center)
 
-                    Text(item.pageTitle ?? item.url)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(palette.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                            ZStack {
+                                if let thumb = thumbnails[item.id] {
+                                    Image(nsImage: thumb)
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fill)
+                                } else {
+                                    palette.card
+                                    Image(systemName: item.preset.systemImage)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(palette.accent)
+                                }
+                            }
+                            .frame(width: 52, height: 30)
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(palette.border, lineWidth: 0.75)
+                            )
 
-                    Spacer()
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.pageTitle ?? item.url)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(palette.textPrimary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
 
-                    Button {
-                        onRemove(item.id)
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(palette.textMuted)
-                            .frame(width: 18, height: 18)
+                                HStack(spacing: 5) {
+                                    Text(item.platform)
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(palette.accent)
+                                    Text("•")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(palette.textMuted)
+                                    Text(item.preset.shortLabel)
+                                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                                        .foregroundStyle(palette.accentForeground)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Capsule().fill(palette.accent))
+                                }
+                            }
+
+                            Spacer(minLength: 4)
+
+                            if index > 0 {
+                                Button {
+                                    onMoveUp(item.id)
+                                } label: {
+                                    Image(systemName: "chevron.up")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(palette.textSecondary)
+                                        .frame(width: 20, height: 20)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Move earlier in queue")
+                            }
+
+                            Button {
+                                onRemove(item.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(palette.textMuted)
+                                    .frame(width: 20, height: 20)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove from queue")
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(palette.inputFill)
+                        )
                     }
-                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(palette.inputFill)
-                )
             }
+            .frame(maxHeight: items.count > 3 ? 154 : .infinity)
         }
         .padding(10)
         .glassCard(cornerRadius: 12)

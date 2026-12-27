@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using RMConnect.Core.Services;
 using Win32OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 using WinForms = System.Windows.Forms;
@@ -111,6 +112,30 @@ public sealed class WindowsPlatformServices : IPlatformServices
     }
 
     public void ActivateMainWindow() => RunOnMainThread(_activateWindowCallback);
+
+    public void SetLaunchAtLogin(bool enabled)
+    {
+        try
+        {
+            const string runKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+            using var key = Registry.CurrentUser.CreateSubKey(runKeyPath);
+            if (key == null) return;
+
+            if (enabled)
+            {
+                var exePath = Environment.ProcessPath;
+                if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                {
+                    key.SetValue("RM Connect", $"\"{exePath}\" --background");
+                }
+            }
+            else
+            {
+                key.DeleteValue("RM Connect", throwOnMissingValue: false);
+            }
+        }
+        catch { }
+    }
 
     private void RunSyncOnDispatcher(Action action)
     {

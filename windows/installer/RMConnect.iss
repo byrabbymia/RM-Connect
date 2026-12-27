@@ -1,5 +1,5 @@
 #define MyAppName "RM Connect"
-#define MyAppVersion "3.0.0"
+#define MyAppVersion "3.1.0"
 #define MyAppPublisher "By_Me (@byrabbymia)"
 #define MyAppURL "https://github.com/byrabbymia/RM-Connect"
 #define MyAppExeName "RMConnect.exe"
@@ -28,6 +28,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "autostart"; Description: "Run RM Connect silently in System Tray when Windows starts (Recommended)"; GroupDescription: "Background Mode"
 
 [Files]
 Source: "..\dist\portable\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -37,6 +38,7 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "RM Connect"; ValueData: """{app}\{#MyAppExeName}"" --background"; Flags: uninsdeletevalue; Tasks: autostart
 Root: HKCU; Subkey: "Software\Classes\rmconnect"; ValueType: string; ValueName: ""; ValueData: "URL:RM Connect Protocol"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\rmconnect"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\rmconnect\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"

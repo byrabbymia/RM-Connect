@@ -26,6 +26,7 @@ public final class YTDLPService: ObservableObject {
     @Published public var cookieBrowser: CookieBrowser {
         didSet {
             defaults.set(cookieBrowser.rawValue, forKey: DefaultsKey.cookieBrowser)
+            failedLocalCookieBrowsers.removeValue(forKey: cookieBrowser)
             if !isApplyingExtensionState {
                 extensionCookiesPath = nil
                 extensionCookiesSummary = nil
@@ -71,6 +72,20 @@ public final class YTDLPService: ObservableObject {
             updateClipboardMonitorState()
         }
     }
+    @Published public var launchAtLogin: Bool {
+        didSet {
+            defaults.set(launchAtLogin, forKey: DefaultsKey.launchAtLogin)
+            if manageLoginItem {
+                AppLoginItemManager.sync(enabled: launchAtLogin)
+            }
+        }
+    }
+    @Published public var hasUnlockedCreatorGate: Bool {
+        didSet {
+            defaults.set(hasUnlockedCreatorGate, forKey: DefaultsKey.hasUnlockedCreatorGate)
+        }
+    }
+    @Published public var isWelcomeGatePresented: Bool = false
 
     @Published public private(set) var metadata: VideoMetadata?
     @Published public private(set) var thumbnailImage: NSImage?
@@ -91,6 +106,7 @@ public final class YTDLPService: ObservableObject {
     @Published public private(set) var downloadHistory: [DownloadHistoryItem] = []
 
     @Published public private(set) var downloadQueue: [QueuedGrabRequest] = []
+    @Published public private(set) var queueThumbnails: [UUID: NSImage] = [:]
     @Published public private(set) var isBridgeListening: Bool = false
     @Published public private(set) var bridgePort: UInt16 = LocalBridgeServer.defaultPort
     @Published public private(set) var bridgeErrorMessage: String?
@@ -116,6 +132,8 @@ public final class YTDLPService: ObservableObject {
         static let keepRunningInMenuBar = "RMConnect.keepRunningInMenuBar"
         static let autoBringToFrontOnGrab = "RMConnect.autoBringToFrontOnGrab"
         static let autoMonitorClipboard = "RMConnect.autoMonitorClipboard"
+        static let launchAtLogin = "RMConnect.launchAtLogin"
+        static let hasUnlockedCreatorGate = "RMConnect.hasUnlockedCreatorGate"
 
         // Legacy fallback keys
         static let legacyIZZPreset = "IZZVideo.selectedPreset"
@@ -153,6 +171,8 @@ public final class YTDLPService: ObservableObject {
     private var lastLoggedMilestone: Int = -1
     private var activeDownloadPresetIsAudioOnly: Bool = false
     private var activeDownloadExpectsDualStreams: Bool = false
+    private var failedLocalCookieBrowsers: [CookieBrowser: Date] = [:]
+    private let manageLoginItem: Bool
     private var requestReferer: String?
     private var requestUserAgent: String?
     private var requestPageTitle: String?
@@ -244,8 +264,30 @@ public final class YTDLPService: ObservableObject {
             self.autoMonitorClipboard = false
         }
 
+        let isTestEnv = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        self.manageLoginItem = startBrowserBridge && !isTestEnv
+
+        if defaults.object(forKey: DefaultsKey.launchAtLogin) != nil {
+            self.launchAtLogin = defaults.bool(forKey: DefaultsKey.launchAtLogin)
+        } else {
+            self.launchAtLogin = true
+        }
+
+        if defaults.object(forKey: DefaultsKey.hasUnlockedCreatorGate) != nil {
+            self.hasUnlockedCreatorGate = defaults.bool(forKey: DefaultsKey.hasUnlockedCreatorGate)
+        } else {
+            self.hasUnlockedCreatorGate = false
+        }
+
+        if self.manageLoginItem && !self.hasUnlockedCreatorGate {
+            self.isWelcomeGatePresented = true
+        }
+
         loadDownloadHistory()
 
+        if self.manageLoginItem {
+            AppLoginItemManager.sync(enabled: self.launchAtLogin)
+        }
         if startBrowserBridge {
             self.startBrowserBridge()
             self.refreshYtDlpVersion()
@@ -305,11 +347,62 @@ public final class YTDLPService: ObservableObject {
     }
 
     public var canFetchInfo: Bool {
-        toolPaths.ytDlpAvailable && !stage.isActive && YTDLPParser.isValidSupportedURL(urlInput)
+        toolPaths.ytDlpAvailable && YTDLPParser.isValidSupportedURL(urlInput)
     }
 
     public var canStartDownload: Bool {
         toolPaths.ytDlpAvailable && !stage.isActive && YTDLPParser.isValidSupportedURL(urlInput)
+    }
+
+    public var canEnqueueOrDownload: Bool {
+        toolPaths.ytDlpAvailable && YTDLPParser.isValidSupportedURL(urlInput)
+    }
+
+    public func completeCreatorUnlock() {
+        hasUnlockedCreatorGate = true
+        isWelcomeGatePresented = false
+    }
+
+    public func previewWelcomeGate() {
+        isWelcomeGatePresented = true
+    }
+
+    public func enqueueOrDownloadCurrentURL() {
+        let normalized = YTDLPParser.normalizedURLString(urlInput)
+        guard YTDLPParser.isValidSupportedURL(normalized) else {
+            return
+        }
+        if !stage.isActive {
+            startDownload()
+            return
+        }
+
+        let cookieSettings = effectiveCookieSettings()
+        let item = QueuedGrabRequest(
+            url: normalized,
+            preset: selectedPreset,
+            sourceLabel: "App Queue",
+            extensionCookiesPath: cookieSettings.browser == .cookiesFile ? cookieSettings.filePath : nil,
+            extensionCookieCount: 0,
+            referer: requestReferer,
+            userAgent: requestUserAgent,
+            pageTitle: metadata?.title ?? requestPageTitle,
+            thumbnailURL: metadata?.thumbnailURL?.absoluteString,
+            platform: metadata?.platform,
+            fallbackStreams: requestFallbackStreams,
+            cachedMetadata: metadata
+        )
+        let pos = enqueuePreparedItem(item)
+        appendLog(level: .info, message: "Added to Queue (#\(pos)) [\(selectedPreset.shortLabel)]: \(item.pageTitle ?? normalized)")
+
+        autoFetchTask?.cancel()
+        isApplyingExtensionState = true
+        urlInput = ""
+        metadata = nil
+        thumbnailImage = nil
+        fetchErrorMessage = nil
+        lastFetchedKey = nil
+        isApplyingExtensionState = false
     }
 
     public var canDownloadThumbnail: Bool {
@@ -363,7 +456,7 @@ public final class YTDLPService: ObservableObject {
             return
         }
 
-        guard YTDLPParser.isValidSupportedURL(normalized), !stage.isActive else {
+        guard YTDLPParser.isValidSupportedURL(normalized) else {
             return
         }
 
@@ -372,7 +465,7 @@ public final class YTDLPService: ObservableObject {
 
         // Snappy auto-preview right as link is pasted or typed
         autoFetchTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled, let self else { return }
             self.fetchInfo(force: false)
         }
@@ -431,6 +524,10 @@ public final class YTDLPService: ObservableObject {
            !extensionCookiesPath.isEmpty,
            FileManager.default.isReadableFile(atPath: extensionCookiesPath) {
             return (.cookiesFile, extensionCookiesPath, extensionCookiesSummary ?? "Browser Extension")
+        }
+        if let failedAt = failedLocalCookieBrowsers[cookieBrowser],
+           Date().timeIntervalSince(failedAt) < 600 {
+            return (.none, nil, cookieBrowser.displayName)
         }
         return (cookieBrowser, cookiesFilePath, cookieBrowser.displayName)
     }
@@ -599,6 +696,7 @@ public final class YTDLPService: ObservableObject {
 
         let canRetryWithoutCookies = requestedBrowser != .none && requestedBrowser != .cookiesFile
         if result.exitCode != 0 && canRetryWithoutCookies && YTDLPParser.isLocalCookieAccessError(stderrLines) {
+            failedLocalCookieBrowsers[requestedBrowser] = Date()
             appendLog(
                 level: .warning,
                 message: "\(requestedBrowserLabel) cookies unavailable locally — retrying directly without cookies…"
@@ -1078,6 +1176,7 @@ public final class YTDLPService: ObservableObject {
 
         let canRetryWithoutCookies = requestedBrowser != .none && requestedBrowser != .cookiesFile
         if exitCode != 0 && canRetryWithoutCookies && YTDLPParser.isLocalCookieAccessError(activeDownloadLines) {
+            failedLocalCookieBrowsers[requestedBrowser] = Date()
             appendLog(
                 level: .warning,
                 message: "\(requestedBrowserLabel) cookies unavailable locally — retrying download directly without cookies…"
@@ -1339,18 +1438,29 @@ public final class YTDLPService: ObservableObject {
         case .cancelled: stageString = "cancelled"
         case .failed: stageString = "failed"
         }
+        let items = downloadQueue.prefix(12).map { item in
+            BridgeQueueItemSummary(
+                id: item.id.uuidString,
+                title: item.pageTitle ?? item.url,
+                preset: item.preset.shortLabel,
+                platform: item.platform,
+                thumbnailURL: item.thumbnailURL
+            )
+        }
         return BridgeHealthResponse(
             ok: true,
             app: "RM Connect",
-            version: "3.0.0",
+            version: "3.1.0",
             port: Int(bridgePort),
             stage: stageString,
             percent: progress.fraction * 100.0,
             activeURL: urlInput.isEmpty ? nil : urlInput,
             activeTitle: metadata?.title ?? requestPageTitle,
+            activeThumbnailURL: metadata?.thumbnailURL?.absoluteString ?? QueuedGrabRequest.quickThumbnailURL(for: urlInput),
             speedText: stage.isActive ? progress.speedText : nil,
             etaText: stage.isActive ? progress.etaText : nil,
             queueCount: downloadQueue.count,
+            queueItems: items,
             ytDlpAvailable: toolPaths.ytDlpAvailable,
             ffmpegAvailable: toolPaths.ffmpegAvailable
         )
@@ -1440,8 +1550,7 @@ public final class YTDLPService: ObservableObject {
                 pageTitle: request.pageTitle,
                 fallbackStreams: safeFallbacks
             )
-            downloadQueue.append(queuedItem)
-            let position = downloadQueue.count
+            let position = enqueuePreparedItem(queuedItem)
             appendLog(
                 level: .info,
                 message: "Queued (#\(position)) from \(sourceLabel) [\(targetPreset.shortLabel)]: \(normalized)"
@@ -1489,15 +1598,109 @@ public final class YTDLPService: ObservableObject {
 
     public func removeQueuedItem(id: UUID) {
         downloadQueue.removeAll { $0.id == id }
+        queueThumbnails.removeValue(forKey: id)
+    }
+
+    public func moveQueuedItemUp(id: UUID) {
+        guard let idx = downloadQueue.firstIndex(where: { $0.id == id }), idx > 0 else { return }
+        downloadQueue.swapAt(idx, idx - 1)
     }
 
     public func clearQueue() {
         downloadQueue.removeAll()
+        queueThumbnails.removeAll()
     }
 
     public func startNextQueuedItemNow() {
         guard !stage.isActive else { return }
         processNextQueuedGrabIfNeeded()
+    }
+
+    @discardableResult
+    public func enqueuePreparedItem(_ item: QueuedGrabRequest) -> Int {
+        downloadQueue.append(item)
+        if let thumbStr = item.thumbnailURL, let thumbURL = URL(string: thumbStr) {
+            loadQueueThumbnail(for: item.id, url: thumbURL)
+        }
+        if item.cachedMetadata == nil {
+            prefetchMetadataForQueuedItem(item)
+        }
+        return downloadQueue.count
+    }
+
+    private func loadQueueThumbnail(for id: UUID, url: URL) {
+        Task { [weak self] in
+            var req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 12)
+            req.setValue(
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15",
+                forHTTPHeaderField: "User-Agent"
+            )
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  (resp as? HTTPURLResponse).map({ (200...299).contains($0.statusCode) }) ?? true,
+                  let img = NSImage(data: data) else {
+                return
+            }
+            guard let self, self.downloadQueue.contains(where: { $0.id == id }) else { return }
+            self.queueThumbnails[id] = img
+        }
+    }
+
+    private func prefetchMetadataForQueuedItem(_ item: QueuedGrabRequest) {
+        guard toolPaths.ytDlpAvailable else { return }
+        let ytDlpPath = toolPaths.ytDlpPath
+        let ffmpegLocation = toolPaths.ffmpegDirectoryPath
+        let env = YTDLPParser.buildEnvironment(additionalBinDirectory: toolPaths.bundledBinDirectory)
+        let cookieSettings = effectiveCookieSettings()
+        let activeCookies = item.extensionCookiesPath.map { (CookieBrowser.cookiesFile, Optional($0)) }
+            ?? (cookieSettings.browser, cookieSettings.filePath)
+
+        Task { [weak self] in
+            var args = YTDLPParser.buildInfoArguments(
+                url: item.url,
+                cookies: activeCookies.0,
+                cookiesFilePath: activeCookies.1,
+                ffmpegLocation: ffmpegLocation,
+                referer: item.referer,
+                userAgent: item.userAgent
+            )
+            var res = try? await ProcessRunner.runBuffered(
+                executable: ytDlpPath,
+                arguments: args,
+                environment: env,
+                handle: ActiveProcessHandle()
+            )
+            if let r = res, r.exitCode != 0,
+               activeCookies.0 != .none, activeCookies.0 != .cookiesFile {
+                args = YTDLPParser.buildInfoArguments(
+                    url: item.url,
+                    cookies: .none,
+                    cookiesFilePath: nil,
+                    ffmpegLocation: ffmpegLocation,
+                    referer: item.referer,
+                    userAgent: item.userAgent
+                )
+                res = try? await ProcessRunner.runBuffered(
+                    executable: ytDlpPath,
+                    arguments: args,
+                    environment: env,
+                    handle: ActiveProcessHandle()
+                )
+            }
+            guard let r = res, r.exitCode == 0,
+                  let parsed = try? YTDLPParser.parseMetadata(from: r.stdoutData) else {
+                return
+            }
+            guard let self, let idx = self.downloadQueue.firstIndex(where: { $0.id == item.id }) else { return }
+            self.downloadQueue[idx].cachedMetadata = parsed
+            self.downloadQueue[idx].pageTitle = parsed.title
+            self.downloadQueue[idx].platform = parsed.platform
+            if let thumb = parsed.thumbnailURL {
+                self.downloadQueue[idx].thumbnailURL = thumb.absoluteString
+                if self.queueThumbnails[item.id] == nil {
+                    self.loadQueueThumbnail(for: item.id, url: thumb)
+                }
+            }
+        }
     }
 
     public func revealHistoryItem(_ item: DownloadHistoryItem) {
@@ -1591,7 +1794,9 @@ public final class YTDLPService: ObservableObject {
         userAgent: String?,
         pageTitle: String?,
         fallbackStreams: [String],
-        autoStart: Bool
+        autoStart: Bool,
+        preloadedMetadata: VideoMetadata? = nil,
+        preloadedThumbnail: NSImage? = nil
     ) {
         autoFetchTask?.cancel()
         activeFetchHandle?.cancel()
@@ -1601,7 +1806,13 @@ public final class YTDLPService: ObservableObject {
         isApplyingExtensionState = true
         defer { isApplyingExtensionState = false }
 
-        if urlInput != url {
+        if let preloadedMetadata {
+            metadata = preloadedMetadata
+            thumbnailImage = preloadedThumbnail
+            if preloadedThumbnail == nil {
+                loadThumbnail(from: preloadedMetadata.thumbnailURL)
+            }
+        } else if urlInput != url {
             metadata = nil
             thumbnailImage = nil
         }
@@ -1669,6 +1880,7 @@ public final class YTDLPService: ObservableObject {
     private func processNextQueuedGrabIfNeeded() {
         guard !stage.isActive, !downloadQueue.isEmpty else { return }
         let next = downloadQueue.removeFirst()
+        let cachedThumb = queueThumbnails.removeValue(forKey: next.id)
         applyIncomingRequest(
             url: next.url,
             preset: next.preset,
@@ -1680,7 +1892,9 @@ public final class YTDLPService: ObservableObject {
             userAgent: next.userAgent,
             pageTitle: next.pageTitle,
             fallbackStreams: next.fallbackStreams,
-            autoStart: true
+            autoStart: true,
+            preloadedMetadata: next.cachedMetadata,
+            preloadedThumbnail: cachedThumb
         )
     }
 

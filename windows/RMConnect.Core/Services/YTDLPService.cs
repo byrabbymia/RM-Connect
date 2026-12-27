@@ -18,6 +18,7 @@ public interface IPlatformServices
     void OpenUrl(string url);
     void OpenFolderOrRevealFile(string folderPath, string? filePathToSelect = null);
     void ActivateMainWindow();
+    void SetLaunchAtLogin(bool enabled);
 }
 
 public sealed class HeadlessPlatformServices : IPlatformServices
@@ -30,6 +31,7 @@ public sealed class HeadlessPlatformServices : IPlatformServices
     public void OpenUrl(string url) { }
     public void OpenFolderOrRevealFile(string folderPath, string? filePathToSelect = null) { }
     public void ActivateMainWindow() { }
+    public void SetLaunchAtLogin(bool enabled) { }
 }
 
 public sealed class AppSettingsData
@@ -45,6 +47,8 @@ public sealed class AppSettingsData
     public bool KeepRunningInTray { get; set; } = true;
     public bool AutoBringToFrontOnGrab { get; set; } = false;
     public bool AutoMonitorClipboard { get; set; } = false;
+    public bool LaunchAtLogin { get; set; } = true;
+    public bool HasUnlockedCreatorGate { get; set; } = false;
 }
 
 public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
@@ -108,6 +112,10 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
     private bool _keepRunningInTray;
     private bool _autoBringToFrontOnGrab;
     private bool _autoMonitorClipboard;
+    private bool _launchAtLogin;
+    private bool _hasUnlockedCreatorGate;
+    private bool _isWelcomeGatePresented;
+    private readonly Dictionary<CookieBrowser, DateTimeOffset> _failedLocalCookieBrowsers = new();
 
     private VideoMetadata? _metadata;
     private byte[]? _thumbnailBytes;
@@ -167,6 +175,14 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         _keepRunningInTray = _settings.KeepRunningInTray;
         _autoBringToFrontOnGrab = _settings.AutoBringToFrontOnGrab;
         _autoMonitorClipboard = _settings.AutoMonitorClipboard;
+        _launchAtLogin = _settings.LaunchAtLogin;
+        _hasUnlockedCreatorGate = _settings.HasUnlockedCreatorGate;
+        _isWelcomeGatePresented = !(_platform is HeadlessPlatformServices) && !_hasUnlockedCreatorGate;
+
+        if (!(_platform is HeadlessPlatformServices))
+        {
+            _platform.SetLaunchAtLogin(_launchAtLogin);
+        }
 
         LoadHistory();
 
@@ -220,6 +236,7 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
             {
                 OnPropertyChanged(nameof(CanFetchInfo));
                 OnPropertyChanged(nameof(CanStartDownload));
+                OnPropertyChanged(nameof(CanEnqueueOrDownload));
                 HandleUrlTextChanged(_urlInput);
             }
         }
@@ -282,6 +299,7 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
                     ExtensionCookiesPath = null;
                     ExtensionCookiesSummary = null;
                 }
+                _failedLocalCookieBrowsers.Clear();
                 CookieFallbackNotice = null;
                 _lastFetchedKey = null;
                 OnPropertyChanged(nameof(CookieHelperText));
@@ -396,6 +414,32 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         }
     }
 
+    public bool LaunchAtLogin
+    {
+        get => _launchAtLogin;
+        set
+        {
+            if (SetField(ref _launchAtLogin, value))
+            {
+                _settings.LaunchAtLogin = value;
+                SaveSettings();
+                _platform.SetLaunchAtLogin(value);
+            }
+        }
+    }
+
+    public bool HasUnlockedCreatorGate
+    {
+        get => _hasUnlockedCreatorGate;
+        private set => SetField(ref _hasUnlockedCreatorGate, value);
+    }
+
+    public bool IsWelcomeGatePresented
+    {
+        get => _isWelcomeGatePresented;
+        private set => SetField(ref _isWelcomeGatePresented, value);
+    }
+
     public VideoMetadata? Metadata
     {
         get => _metadata;
@@ -432,6 +476,7 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
             {
                 OnPropertyChanged(nameof(CanFetchInfo));
                 OnPropertyChanged(nameof(CanStartDownload));
+                OnPropertyChanged(nameof(CanEnqueueOrDownload));
             }
         }
     }
@@ -460,8 +505,9 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         return path;
     }
 
-    public bool CanFetchInfo => ToolPaths.YtDlpAvailable && !Stage.IsActive && YTDLPParser.IsValidSupportedUrl(_urlInput);
+    public bool CanFetchInfo => ToolPaths.YtDlpAvailable && YTDLPParser.IsValidSupportedUrl(_urlInput);
     public bool CanStartDownload => ToolPaths.YtDlpAvailable && !Stage.IsActive && YTDLPParser.IsValidSupportedUrl(_urlInput);
+    public bool CanEnqueueOrDownload => ToolPaths.YtDlpAvailable && YTDLPParser.IsValidSupportedUrl(_urlInput);
     public bool CanDownloadThumbnail => Metadata?.ThumbnailUrl != null && !IsDownloadingThumbnail;
 
     public string PresetSubtitle => _selectedPreset.Subtitle();
@@ -470,6 +516,20 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
     public string DownloadButtonBadge => $"{_selectedPreset.BadgeText()} → {ResolvedDestination.Category.ShortTag()}";
 
     public void OpenCreatorInstagram() => _platform.OpenUrl(CreatorInstagramUrl);
+
+    public void CompleteCreatorUnlock()
+    {
+        HasUnlockedCreatorGate = true;
+        _settings.HasUnlockedCreatorGate = true;
+        IsWelcomeGatePresented = false;
+        SaveSettings();
+        AppendLog(LogLevel.Info, "Welcome to RM Connect v3.1 (@byrabbymia unlocked)");
+    }
+
+    public void PreviewWelcomeGate()
+    {
+        IsWelcomeGatePresented = true;
+    }
 
     public void ChooseCookiesFile()
     {
@@ -628,7 +688,7 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
             return;
         }
 
-        if (!YTDLPParser.IsValidSupportedUrl(normalized) || Stage.IsActive) return;
+        if (!YTDLPParser.IsValidSupportedUrl(normalized)) return;
 
         var fetchKey = $"{normalized}|{CookieBrowser.WireValue()}|{CookiesFilePath}";
         if (fetchKey == _lastFetchedKey) return;
@@ -769,6 +829,18 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         }
     }
 
+    private bool ShouldSkipLocalCookieBrowser(CookieBrowser browser)
+    {
+        if (browser == CookieBrowser.None || browser == CookieBrowser.CookiesFile) return false;
+        if (_failedLocalCookieBrowsers.TryGetValue(browser, out var failedAt))
+        {
+            if ((DateTimeOffset.UtcNow - failedAt).TotalMinutes < 10)
+                return true;
+            _failedLocalCookieBrowsers.Remove(browser);
+        }
+        return false;
+    }
+
     private async Task<(int ExitCode, byte[] StdoutData, List<string> StderrLines, bool UsedDirectFallback, bool Cancelled)> RunFetchPassWithCookieFallbackAsync(
         string targetUrl,
         CookieBrowser requestedBrowser,
@@ -782,7 +854,14 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         CancellationToken ct)
     {
         var usedDirectFallback = false;
-        var args = YTDLPParser.BuildInfoArguments(targetUrl, requestedBrowser, cookiesFilePath, ffmpegLocation, referer, userAgent);
+        var initialBrowser = ShouldSkipLocalCookieBrowser(requestedBrowser) ? CookieBrowser.None : requestedBrowser;
+        if (initialBrowser == CookieBrowser.None && requestedBrowser != CookieBrowser.None)
+        {
+            usedDirectFallback = true;
+            CookieFallbackNotice = $"{requestedBrowserLabel} cookies cached skipped — instant direct mode";
+        }
+
+        var args = YTDLPParser.BuildInfoArguments(targetUrl, initialBrowser, cookiesFilePath, ffmpegLocation, referer, userAgent);
         AppendLog(LogLevel.Command, "$ " + YTDLPParser.ShellCommandPreview(ytDlpPath, args));
 
         var handle = new ActiveProcessHandle();
@@ -794,9 +873,10 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         var stderrLines = ParseLines(result.StderrData);
         LogStderrLines(stderrLines);
 
-        var canRetryWithoutCookies = requestedBrowser != CookieBrowser.None && requestedBrowser != CookieBrowser.CookiesFile;
+        var canRetryWithoutCookies = initialBrowser != CookieBrowser.None && initialBrowser != CookieBrowser.CookiesFile;
         if (result.ExitCode != 0 && canRetryWithoutCookies && YTDLPParser.IsLocalCookieAccessError(stderrLines))
         {
+            _failedLocalCookieBrowsers[requestedBrowser] = DateTimeOffset.UtcNow;
             AppendLog(LogLevel.Warning, $"{requestedBrowserLabel} cookies unavailable locally — retrying directly without cookies...");
             usedDirectFallback = true;
             CookieFallbackNotice = $"{requestedBrowserLabel} cookies locked/missing — ran without cookies";
@@ -1128,8 +1208,15 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         CancellationToken ct)
     {
         var usedDirectFallback = false;
+        var initialBrowser = ShouldSkipLocalCookieBrowser(requestedBrowser) ? CookieBrowser.None : requestedBrowser;
+        if (initialBrowser == CookieBrowser.None && requestedBrowser != CookieBrowser.None)
+        {
+            usedDirectFallback = true;
+            CookieFallbackNotice = $"{requestedBrowserLabel} cookies cached skipped — instant direct mode";
+        }
+
         var exitCode = await ExecuteDownloadPassAsync(
-            targetUrl, preset, requestedBrowser, cookiesFilePath, outputDir,
+            targetUrl, preset, initialBrowser, cookiesFilePath, outputDir,
             ffmpegLocation, referer, userAgent, pageTitleOverride, ytDlpPath, env, ct);
 
         if (ct.IsCancellationRequested || (_activeDownloadHandle?.IsCancelled == true))
@@ -1138,9 +1225,10 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
             return (exitCode, usedDirectFallback, true);
         }
 
-        var canRetryWithoutCookies = requestedBrowser != CookieBrowser.None && requestedBrowser != CookieBrowser.CookiesFile;
+        var canRetryWithoutCookies = initialBrowser != CookieBrowser.None && initialBrowser != CookieBrowser.CookiesFile;
         if (exitCode != 0 && canRetryWithoutCookies && YTDLPParser.IsLocalCookieAccessError(_activeDownloadLines))
         {
+            _failedLocalCookieBrowsers[requestedBrowser] = DateTimeOffset.UtcNow;
             AppendLog(LogLevel.Warning, $"{requestedBrowserLabel} cookies unavailable locally — retrying directly without cookies...");
             usedDirectFallback = true;
             CookieFallbackNotice = $"{requestedBrowserLabel} cookies locked/missing — ran without cookies";
@@ -1261,7 +1349,7 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
     {
         Ok = true,
         App = "RM Connect",
-        Version = "3.0.0",
+        Version = "3.1.0",
         Port = BridgePort,
         Stage = Stage.Kind switch
         {
@@ -1275,9 +1363,20 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         Percent = Progress.Fraction * 100.0,
         ActiveUrl = string.IsNullOrEmpty(UrlInput) ? null : UrlInput,
         ActiveTitle = Metadata?.Title ?? _requestPageTitle,
+        ActiveThumbnailUrl = Metadata?.ThumbnailUrl ?? QueuedGrabRequest.QuickThumbnailUrl(UrlInput),
         SpeedText = Stage.IsActive ? Progress.SpeedText : null,
         EtaText = Stage.IsActive ? Progress.EtaText : null,
         QueueCount = DownloadQueue.Count,
+        QueueItems = DownloadQueue.Select(q => new BridgeQueueItemSummary
+        {
+            Id = q.Id.ToString(),
+            Url = q.Url,
+            Title = q.PageTitle ?? q.Url,
+            ThumbnailUrl = q.ThumbnailUrl,
+            Preset = q.Preset.ShortLabel(),
+            Platform = q.Platform,
+            Source = q.SourceLabel
+        }).ToList(),
         YtDlpAvailable = ToolPaths.YtDlpAvailable,
         FfmpegAvailable = ToolPaths.FfmpegAvailable,
         SupportsExtensionCookies = true
@@ -1361,10 +1460,18 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         if (Stage.IsActive)
         {
             var queuedItem = new QueuedGrabRequest(
-                Guid.NewGuid(), normalized, targetPreset, sourceLabel,
-                syncedCookiePath, syncedCount, request.BrowserName,
-                request.Referer, request.UserAgent, request.PageTitle, safeFallbacks);
-            DownloadQueue.Add(queuedItem);
+                Guid.NewGuid(),
+                normalized,
+                targetPreset,
+                sourceLabel,
+                syncedCookiePath,
+                syncedCount,
+                request.BrowserName,
+                request.Referer,
+                request.UserAgent,
+                request.PageTitle,
+                safeFallbacks);
+            EnqueuePreparedItem(queuedItem);
             var position = DownloadQueue.Count;
             AppendLog(LogLevel.Info, $"Queued (#{position}) from {sourceLabel} [{targetPreset.ShortLabel()}]: {normalized}");
             return new BridgeGrabResponse
@@ -1401,6 +1508,72 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         };
     }
 
+    public void EnqueueOrDownloadCurrentUrl()
+    {
+        var normalized = YTDLPParser.NormalizedUrlString(_urlInput);
+        if (!YTDLPParser.IsValidSupportedUrl(normalized)) return;
+
+        if (!Stage.IsActive)
+        {
+            StartDownload();
+            return;
+        }
+
+        var matchesMeta = Metadata != null && (
+            string.Equals(Metadata.WebpageUrl, normalized, StringComparison.OrdinalIgnoreCase) ||
+            (_lastFetchedKey != null && _lastFetchedKey.StartsWith(normalized + "|", StringComparison.Ordinal)));
+
+        var item = new QueuedGrabRequest(
+            Guid.NewGuid(),
+            normalized,
+            SelectedPreset,
+            "RM Connect",
+            ExtensionCookiesPath,
+            0,
+            ExtensionCookiesSummary,
+            _requestReferer,
+            _requestUserAgent,
+            matchesMeta ? Metadata!.Title : _requestPageTitle,
+            _requestFallbackStreams.ToList(),
+            thumbnailUrl: matchesMeta ? (Metadata!.ThumbnailUrl ?? QueuedGrabRequest.QuickThumbnailUrl(normalized)) : QueuedGrabRequest.QuickThumbnailUrl(normalized),
+            platform: matchesMeta ? Metadata!.Platform : QueuedGrabRequest.QuickPlatformName(normalized),
+            cachedMetadata: matchesMeta ? Metadata : null);
+
+        if (matchesMeta && ThumbnailBytes is { Length: > 0 })
+        {
+            item.ThumbnailBytes = ThumbnailBytes;
+        }
+
+        EnqueuePreparedItem(item);
+        AppendLog(LogLevel.Info, $"Queued (#{DownloadQueue.Count}) [{SelectedPreset.ShortLabel()}]: {item.DisplayTitle}");
+        ClearUrl();
+    }
+
+    public void EnqueuePreparedItem(QueuedGrabRequest item)
+    {
+        DownloadQueue.Add(item);
+        if (item.ThumbnailBytes == null && !string.IsNullOrEmpty(item.ThumbnailUrl))
+        {
+            _ = LoadQueueThumbnailAsync(item, item.ThumbnailUrl);
+        }
+        if (item.CachedMetadata == null && ToolPaths.YtDlpAvailable)
+        {
+            _ = PrefetchMetadataForQueuedItemAsync(item);
+        }
+    }
+
+    public void MoveQueuedItemUp(Guid id)
+    {
+        for (var i = 1; i < DownloadQueue.Count; i++)
+        {
+            if (DownloadQueue[i].Id == id)
+            {
+                DownloadQueue.Move(i, i - 1);
+                return;
+            }
+        }
+    }
+
     public void RemoveQueuedItem(Guid id)
     {
         var item = DownloadQueue.FirstOrDefault(x => x.Id == id);
@@ -1408,6 +1581,69 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
     }
 
     public void ClearQueue() => DownloadQueue.Clear();
+
+    private async Task LoadQueueThumbnailAsync(QueuedGrabRequest item, string thumbUrl)
+    {
+        try
+        {
+            using var resp = await ThumbnailHttpClient.GetAsync(thumbUrl).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return;
+            var bytes = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+            if (bytes.Length > 0)
+            {
+                _platform.RunOnMainThread(() => item.ThumbnailBytes = bytes);
+            }
+        }
+        catch { }
+    }
+
+    private async Task PrefetchMetadataForQueuedItemAsync(QueuedGrabRequest item)
+    {
+        if (!ToolPaths.YtDlpAvailable) return;
+        try
+        {
+            var env = YTDLPParser.BuildEnvironment(additionalBinDirectory: ToolPaths.BundledBinDirectory);
+            var browser = (!string.IsNullOrEmpty(item.ExtensionCookiesPath) && File.Exists(item.ExtensionCookiesPath))
+                ? CookieBrowser.CookiesFile
+                : _cookieBrowser;
+            var cookiePath = browser == CookieBrowser.CookiesFile ? item.ExtensionCookiesPath : null;
+            if (ShouldSkipLocalCookieBrowser(browser)) browser = CookieBrowser.None;
+
+            var args = YTDLPParser.BuildInfoArguments(
+                item.Url, browser, cookiePath, ToolPaths.FfmpegDirectoryPath, item.Referer, item.UserAgent);
+            var res = await ProcessRunner.runBufferedAsync(ToolPaths.YtDlpPath, args, env).ConfigureAwait(false);
+            if (res.ExitCode != 0 && browser != CookieBrowser.None && browser != CookieBrowser.CookiesFile)
+            {
+                var stderrLines = ParseLines(res.StderrData);
+                if (YTDLPParser.IsLocalCookieAccessError(stderrLines))
+                    _failedLocalCookieBrowsers[browser] = DateTimeOffset.UtcNow;
+
+                var directArgs = YTDLPParser.BuildInfoArguments(
+                    item.Url, CookieBrowser.None, null, ToolPaths.FfmpegDirectoryPath, item.Referer, item.UserAgent);
+                res = await ProcessRunner.runBufferedAsync(ToolPaths.YtDlpPath, directArgs, env).ConfigureAwait(false);
+            }
+
+            if (res.ExitCode == 0 && res.StdoutData.Length > 0)
+            {
+                var parsed = YTDLPParser.ParseMetadata(res.StdoutData);
+                _platform.RunOnMainThread(() =>
+                {
+                    item.CachedMetadata = parsed;
+                    if (!string.IsNullOrWhiteSpace(parsed.Title))
+                        item.PageTitle = parsed.Title;
+                    if (!string.IsNullOrWhiteSpace(parsed.Platform))
+                        item.Platform = parsed.Platform;
+                    if (!string.IsNullOrWhiteSpace(parsed.ThumbnailUrl) && item.ThumbnailUrl != parsed.ThumbnailUrl)
+                    {
+                        item.ThumbnailUrl = parsed.ThumbnailUrl;
+                        if (item.ThumbnailBytes == null)
+                            _ = LoadQueueThumbnailAsync(item, parsed.ThumbnailUrl);
+                    }
+                });
+            }
+        }
+        catch { }
+    }
 
     public void StartNextQueuedItemNow()
     {
@@ -1478,7 +1714,9 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         string? userAgent,
         string? pageTitle,
         List<string> fallbackStreams,
-        bool autoStart)
+        bool autoStart,
+        VideoMetadata? cachedMetadata = null,
+        byte[]? cachedThumbnailBytes = null)
     {
         _autoFetchCts?.Cancel();
         _activeFetchHandle?.Cancel();
@@ -1488,7 +1726,12 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         _isApplyingExtensionState = true;
         try
         {
-            if (_urlInput != url)
+            if (cachedMetadata != null)
+            {
+                Metadata = cachedMetadata;
+                ThumbnailBytes = cachedThumbnailBytes;
+            }
+            else if (_urlInput != url)
             {
                 Metadata = null;
                 ThumbnailBytes = null;
@@ -1522,6 +1765,10 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         }
 
         AppendLog(LogLevel.Info, $"Connected from {sourceLabel} [{preset.ShortLabel()}]: {url}");
+        if (Metadata == null && ThumbnailBytes == null && QueuedGrabRequest.QuickThumbnailUrl(url) is { } instantThumb)
+        {
+            _ = LoadThumbnailAsync(instantThumb);
+        }
         if (autoStart) _ = StartDownloadAsync();
         else _ = FetchInfoAsync(force: true);
     }
@@ -1534,7 +1781,8 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         ApplyIncomingRequest(
             next.Url, next.Preset, next.ExtensionCookiesPath, next.ExtensionCookieCount,
             next.ExtensionBrowserName, next.SourceLabel, next.Referer, next.UserAgent,
-            next.PageTitle, next.FallbackStreams?.ToList() ?? new List<string>(), true);
+            next.PageTitle, next.FallbackStreams?.ToList() ?? new List<string>(), true,
+            next.CachedMetadata, next.ThumbnailBytes);
     }
 
     private (string? Path, int Count) PersistExtensionCookies(List<BrowserCookieItem>? cookies)

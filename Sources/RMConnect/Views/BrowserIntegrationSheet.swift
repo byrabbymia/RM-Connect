@@ -120,6 +120,19 @@ struct BrowserIntegrationSheet: View {
             }
             .toggleStyle(.switch)
             .controlSize(.small)
+
+            Toggle(isOn: $service.launchAtLogin) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Launch silently in background when Mac starts")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(palette.textPrimary)
+                    Text("Starts lightweight Menu Bar bridge automatically on login/reboot")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(palette.textSecondary)
+                }
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
         }
         .padding(12)
         .glassCard(cornerRadius: 12)

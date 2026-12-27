@@ -1,5 +1,8 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using RMConnect.Core.Services;
 
 namespace RMConnect.Core.Models;
@@ -103,19 +106,204 @@ public sealed class BrowserGrabRequest
     public List<string>? FallbackStreams { get; set; }
 }
 
-public sealed record QueuedGrabRequest(
-    Guid Id,
-    string Url,
-    FormatPreset Preset,
-    string SourceLabel,
-    string? ExtensionCookiesPath = null,
-    int ExtensionCookieCount = 0,
-    string? ExtensionBrowserName = null,
-    string? Referer = null,
-    string? UserAgent = null,
-    string? PageTitle = null,
-    IReadOnlyList<string>? FallbackStreams = null
-);
+public sealed class QueuedGrabRequest : INotifyPropertyChanged
+{
+    private string? _pageTitle;
+    private string? _thumbnailUrl;
+    private string? _platform;
+    private byte[]? _thumbnailBytes;
+
+    public Guid Id { get; }
+    public string Url { get; }
+    public FormatPreset Preset { get; }
+    public string SourceLabel { get; }
+    public string? ExtensionCookiesPath { get; }
+    public int ExtensionCookieCount { get; }
+    public string? ExtensionBrowserName { get; }
+    public string? Referer { get; }
+    public string? UserAgent { get; }
+    public IReadOnlyList<string>? FallbackStreams { get; }
+    public VideoMetadata? CachedMetadata { get; set; }
+
+    public string? PageTitle
+    {
+        get => _pageTitle;
+        set
+        {
+            if (_pageTitle != value)
+            {
+                _pageTitle = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(DisplayTitle));
+            }
+        }
+    }
+
+    public string? ThumbnailUrl
+    {
+        get => _thumbnailUrl;
+        set
+        {
+            if (_thumbnailUrl != value)
+            {
+                _thumbnailUrl = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public string? Platform
+    {
+        get => _platform;
+        set
+        {
+            if (_platform != value)
+            {
+                _platform = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(DisplayPlatform));
+            }
+        }
+    }
+
+    public byte[]? ThumbnailBytes
+    {
+        get => _thumbnailBytes;
+        set
+        {
+            if (!ReferenceEquals(_thumbnailBytes, value))
+            {
+                _thumbnailBytes = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HasThumbnail));
+            }
+        }
+    }
+
+    public string DisplayTitle => !string.IsNullOrWhiteSpace(PageTitle) ? PageTitle! : Url;
+    public string DisplayPlatform => !string.IsNullOrWhiteSpace(Platform) ? Platform! : QuickPlatformName(Url);
+    public string PresetShortLabel => Preset.ShortLabel();
+    public bool HasThumbnail => ThumbnailBytes is { Length: > 0 };
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public QueuedGrabRequest(
+        Guid id,
+        string url,
+        FormatPreset preset,
+        string sourceLabel,
+        string? extensionCookiesPath = null,
+        int extensionCookieCount = 0,
+        string? extensionBrowserName = null,
+        string? referer = null,
+        string? userAgent = null,
+        string? pageTitle = null,
+        IReadOnlyList<string>? fallbackStreams = null,
+        string? thumbnailUrl = null,
+        string? platform = null,
+        VideoMetadata? cachedMetadata = null)
+    {
+        Id = id;
+        Url = url;
+        Preset = preset;
+        SourceLabel = sourceLabel;
+        ExtensionCookiesPath = extensionCookiesPath;
+        ExtensionCookieCount = extensionCookieCount;
+        ExtensionBrowserName = extensionBrowserName;
+        Referer = referer;
+        UserAgent = userAgent;
+        FallbackStreams = fallbackStreams;
+        _pageTitle = pageTitle;
+        _thumbnailUrl = thumbnailUrl ?? QuickThumbnailUrl(url);
+        _platform = platform ?? QuickPlatformName(url);
+        CachedMetadata = cachedMetadata;
+    }
+
+    public static string? QuickThumbnailUrl(string url)
+    {
+        if (!Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri))
+            return null;
+
+        var host = (uri.Host ?? string.Empty).ToLowerInvariant();
+        if (host.EndsWith("youtu.be", StringComparison.Ordinal))
+        {
+            var id = uri.AbsolutePath.Trim('/');
+            if (IsValidYouTubeId(id))
+                return $"https://i.ytimg.com/vi/{id}/hqdefault.jpg";
+        }
+        else if (host.Contains("youtube.com", StringComparison.Ordinal))
+        {
+            var queryId = ExtractQueryParam(uri.Query, "v");
+            if (IsValidYouTubeId(queryId))
+                return $"https://i.ytimg.com/vi/{queryId}/hqdefault.jpg";
+
+            var parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && (parts[0] is "shorts" or "embed" or "live") && IsValidYouTubeId(parts[1]))
+                return $"https://i.ytimg.com/vi/{parts[1]}/hqdefault.jpg";
+        }
+        return null;
+    }
+
+    public static string QuickPlatformName(string url)
+    {
+        if (!Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri))
+            return "Web";
+        var host = (uri.Host ?? string.Empty).ToLowerInvariant();
+        if (host.Contains("youtube.com") || host.Contains("youtu.be")) return "YouTube";
+        if (host.Contains("instagram.com")) return "Instagram";
+        if (host.Contains("tiktok.com")) return "TikTok";
+        if (host.Contains("facebook.com") || host.Contains("fb.watch")) return "Facebook";
+        if (host == "x.com" || host.EndsWith(".x.com") || host.Contains("twitter.com")) return "X";
+        if (host.Contains("vimeo.com")) return "Vimeo";
+        if (host.Contains("twitch.tv")) return "Twitch";
+        if (uri.AbsolutePath.Contains(".m3u8", StringComparison.OrdinalIgnoreCase)) return "HLS Stream";
+        if (host.StartsWith("www.", StringComparison.Ordinal)) host = host[4..];
+        return string.IsNullOrEmpty(host) ? "Web" : host;
+    }
+
+    private static bool IsValidYouTubeId(string? value) =>
+        !string.IsNullOrEmpty(value) && value.Length == 11 && Regex.IsMatch(value, "^[A-Za-z0-9_-]{11}$");
+
+    private static string? ExtractQueryParam(string query, string key)
+    {
+        if (string.IsNullOrEmpty(query)) return null;
+        foreach (var part in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var idx = part.IndexOf('=');
+            if (idx <= 0) continue;
+            if (string.Equals(Uri.UnescapeDataString(part[..idx]), key, StringComparison.OrdinalIgnoreCase))
+                return Uri.UnescapeDataString(part[(idx + 1)..]);
+        }
+        return null;
+    }
+
+    private void OnPropertyChanged([CallerMemberName] string? prop = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
+}
+
+public sealed class BridgeQueueItemSummary
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = string.Empty;
+
+    [JsonPropertyName("thumbnailURL")]
+    public string? ThumbnailUrl { get; set; }
+
+    [JsonPropertyName("preset")]
+    public string Preset { get; set; } = string.Empty;
+
+    [JsonPropertyName("platform")]
+    public string? Platform { get; set; }
+
+    [JsonPropertyName("source")]
+    public string Source { get; set; } = string.Empty;
+}
 
 public sealed class BridgeHealthResponse
 {
@@ -126,7 +314,7 @@ public sealed class BridgeHealthResponse
     public string App { get; set; } = "RM Connect";
 
     [JsonPropertyName("version")]
-    public string Version { get; set; } = "3.0.0";
+    public string Version { get; set; } = "3.1.0";
 
     [JsonPropertyName("port")]
     public int Port { get; set; }
@@ -143,6 +331,9 @@ public sealed class BridgeHealthResponse
     [JsonPropertyName("activeTitle")]
     public string? ActiveTitle { get; set; }
 
+    [JsonPropertyName("activeThumbnailURL")]
+    public string? ActiveThumbnailUrl { get; set; }
+
     [JsonPropertyName("speedText")]
     public string? SpeedText { get; set; }
 
@@ -151,6 +342,9 @@ public sealed class BridgeHealthResponse
 
     [JsonPropertyName("queueCount")]
     public int QueueCount { get; set; }
+
+    [JsonPropertyName("queueItems")]
+    public List<BridgeQueueItemSummary>? QueueItems { get; set; }
 
     [JsonPropertyName("ytDlpAvailable")]
     public bool YtDlpAvailable { get; set; }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RM Connect — Video & Thumbnail Companion",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Apple transparent-border glass companion by @byrabbymia — 1-click Video, 4K/1080p/Audio Quality Picker & direct Thumbnail JPG grab without overlapping the player.",
   "permissions": [
     "activeTab",

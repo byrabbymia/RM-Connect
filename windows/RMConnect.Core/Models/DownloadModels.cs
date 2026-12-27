@@ -391,7 +391,7 @@ public sealed class DownloadCustomization
     public bool EmbedChapters { get; set; } = true;
     public bool EmbedMetadata { get; set; } = true;
     public bool AlsoSaveThumbnail { get; set; }
-    public int ConcurrentFragments { get; set; } = 4;
+    public int ConcurrentFragments { get; set; } = 8;
     public FilenameTemplatePreset FilenameTemplatePreset { get; set; } = FilenameTemplatePreset.TitleDefault;
     public string CustomFilenameTemplate { get; set; } = "%(title).180B [%(height|Best)sp].%(ext)s";
 }

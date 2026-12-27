@@ -50,6 +50,13 @@ struct ContentView: View {
         .frame(width: 656)
         .fixedSize(horizontal: false, vertical: true)
         .background(GlassWindowBackdrop(palette: palette))
+        .overlay {
+            if service.isWelcomeGatePresented {
+                FollowUnlockOverlayView(service: service)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
+        }
+        .animation(.easeOut(duration: 0.22), value: service.isWelcomeGatePresented)
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $isBrowserIntegrationSheetPresented) {
             BrowserIntegrationSheet(service: service)
@@ -131,7 +138,7 @@ private struct CreatorFooterBar: View {
 
             Spacer()
 
-            Text("RM Connect v3.0 • \(themeLabel) • Universal macOS")
+            Text("RM Connect v3.1 • \(themeLabel) • Universal macOS")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(palette.textMuted)
         }

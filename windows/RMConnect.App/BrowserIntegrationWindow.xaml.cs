@@ -14,6 +14,7 @@ public partial class BrowserIntegrationWindow : Window
         InitializeComponent();
         _service = service;
         _initializing = true;
+        LaunchAtLoginCheckBox.IsChecked = _service.LaunchAtLogin;
         KeepInTrayCheckBox.IsChecked = _service.KeepRunningInTray;
         BringToFrontCheckBox.IsChecked = _service.AutoBringToFrontOnGrab;
         _initializing = false;
@@ -34,6 +35,7 @@ public partial class BrowserIntegrationWindow : Window
     private void OnToggleChanged(object sender, RoutedEventArgs e)
     {
         if (_initializing) return;
+        _service.LaunchAtLogin = LaunchAtLoginCheckBox.IsChecked == true;
         _service.KeepRunningInTray = KeepInTrayCheckBox.IsChecked == true;
         _service.AutoBringToFrontOnGrab = BringToFrontCheckBox.IsChecked == true;
     }

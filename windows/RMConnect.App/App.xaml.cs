@@ -53,12 +53,14 @@ public partial class App : System.Windows.Application
         InitializeSystemTray();
         StartIpcPipeServer();
 
+        var launchInBackground = e.Args.Any(a => string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
+
         if (!string.IsNullOrEmpty(incomingArg))
         {
             _service.HandleDeepLink(incomingArg);
         }
 
-        if (_service.RunMode != AppRunMode.TrayOnly)
+        if (!launchInBackground && _service.RunMode != AppRunMode.TrayOnly)
         {
             _mainWindow.Show();
         }
@@ -77,7 +79,7 @@ public partial class App : System.Windows.Application
     private void OnServicePropertyChangedForTray(object? sender, PropertyChangedEventArgs e)
     {
         if (_service == null || _trayIcon == null) return;
-        if (e.PropertyName is nameof(YTDLPService.Progress) or nameof(YTDLPService.Stage) or nameof(YTDLPService.IsBridgeListening))
+        if (e.PropertyName is nameof(YTDLPService.Progress) or nameof(YTDLPService.Stage) or nameof(YTDLPService.IsBridgeListening) or nameof(YTDLPService.DownloadQueue))
         {
             Dispatcher.BeginInvoke(UpdateTrayStatusText);
         }
@@ -87,23 +89,24 @@ public partial class App : System.Windows.Application
     {
         if (_service == null || _trayIcon == null) return;
 
+        var queueSuffix = _service.DownloadQueue.Count > 0 ? $" • {_service.DownloadQueue.Count} queued" : "";
         string tip;
         string menuStatus;
         if (_service.Stage.IsActive)
         {
             var pct = _service.Progress.PercentText;
             var spd = _service.Progress.SpeedText;
-            tip = spd == "--" ? $"RM Connect — {pct}" : $"RM Connect — {pct} • {spd}";
-            menuStatus = $"Active: {_service.Progress.StageText} ({pct})";
+            tip = spd == "--" ? $"RM Connect — {pct}{queueSuffix}" : $"RM Connect — {pct} • {spd}{queueSuffix}";
+            menuStatus = $"Active: {_service.Progress.StageText} ({pct}){queueSuffix}";
         }
         else if (_service.IsBridgeListening)
         {
-            tip = $"RM Connect v3.0 — Bridge 127.0.0.1:{_service.BridgePort}";
+            tip = $"RM Connect v3.1 — Bridge 127.0.0.1:{_service.BridgePort}";
             menuStatus = $"RM Connect Bridge: 127.0.0.1:{_service.BridgePort}";
         }
         else
         {
-            tip = "RM Connect v3.0 — Bridge Offline";
+            tip = "RM Connect v3.1 — Bridge Offline";
             menuStatus = "Bridge Offline";
         }
 
@@ -138,6 +141,11 @@ public partial class App : System.Windows.Application
                 _mainWindow?.OpenBrowserIntegrationDialog();
             });
             var openOutItem = new WinForms.ToolStripMenuItem("Open Active Folder", null, (_, _) => _service?.OpenOutputFolder());
+            var welcomePreviewItem = new WinForms.ToolStripMenuItem("Preview Follow-for-Unlock...", null, (_, _) =>
+            {
+                RestoreAndActivateMainWindow();
+                _service?.PreviewWelcomeGate();
+            });
             var quitItem = new WinForms.ToolStripMenuItem("Quit RM Connect", null, (_, _) => QuitApplication());
 
             menu.Items.Add(showItem);
@@ -147,6 +155,7 @@ public partial class App : System.Windows.Application
             menu.Items.Add(foldersItem);
             menu.Items.Add(browserSetupItem);
             menu.Items.Add(openOutItem);
+            menu.Items.Add(welcomePreviewItem);
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add(quitItem);
 

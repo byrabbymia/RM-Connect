@@ -117,8 +117,10 @@ public static partial class YTDLPParser
         var args = new List<string>
         {
             "--dump-single-json",
+            "--skip-download",
             "--no-playlist",
             "--no-warnings",
+            "--socket-timeout", "8",
             "--color", "never",
             "--ffmpeg-location", ffmpegLocation
         };
@@ -183,6 +185,10 @@ public static partial class YTDLPParser
             "--progress",
             "--color", "never",
             "--no-simulate",
+            "--no-mtime",
+            "--socket-timeout", "10",
+            "--retries", "3",
+            "--fragment-retries", "3",
             "--ffmpeg-location", ffmpegLocation
         };
 

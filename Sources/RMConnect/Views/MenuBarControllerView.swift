@@ -56,7 +56,7 @@ struct MenuBarControllerView: View {
                         .font(.system(size: 13.5, weight: .bold, design: .rounded))
                         .foregroundStyle(palette.textPrimary)
 
-                    Text("3.0")
+                    Text("3.1")
                         .font(.system(size: 9, weight: .heavy, design: .monospaced))
                         .foregroundStyle(palette.accentForeground)
                         .padding(.horizontal, 5)
@@ -187,13 +187,15 @@ struct MenuBarControllerView: View {
 
     private var quickURLBar: some View {
         HStack(spacing: 6) {
-            TextField("Paste video URL for instant preview…", text: $service.urlInput)
+            TextField(service.stage.isActive ? "Paste link to add next in queue…" : "Paste video URL for instant preview…", text: $service.urlInput)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11.5))
                 .foregroundStyle(palette.textPrimary)
-                .disabled(service.stage.isActive)
                 .onChange(of: service.urlInput) { _, newValue in
                     service.handleURLTextChanged(newValue)
+                }
+                .onSubmit {
+                    service.enqueueOrDownloadCurrentURL()
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 30)
@@ -218,23 +220,22 @@ struct MenuBarControllerView: View {
             }
             .buttonStyle(.plain)
             .help("Paste URL & Fetch Info")
-            .disabled(service.stage.isActive)
 
             Button {
-                service.startDownload()
+                service.enqueueOrDownloadCurrentURL()
             } label: {
-                Image(systemName: "arrow.down.circle.fill")
+                Image(systemName: service.stage.isActive ? "plus.circle.fill" : "arrow.down.circle.fill")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(service.canStartDownload ? palette.accentForeground : palette.textMuted)
+                    .foregroundStyle(service.canEnqueueOrDownload ? palette.accentForeground : palette.textMuted)
                     .frame(width: 32, height: 30)
                     .background(
                         RoundedRectangle(cornerRadius: 8)
-                            .fill(service.canStartDownload ? palette.accent : palette.card)
+                            .fill(service.canEnqueueOrDownload ? palette.accent : palette.card)
                     )
             }
             .buttonStyle(.plain)
-            .disabled(!service.canStartDownload)
-            .help("Download Now")
+            .disabled(!service.canEnqueueOrDownload)
+            .help(service.stage.isActive ? "Add Next Video to Queue" : "Download Now")
         }
     }
 
@@ -344,29 +345,76 @@ struct MenuBarControllerView: View {
     }
 
     private var queueSummaryBar: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "tray.full.fill")
-                .font(.system(size: 10.5))
-                .foregroundStyle(palette.accent)
-            Text("\(service.downloadQueue.count) queued")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(palette.textPrimary)
-            Spacer()
-            if !service.stage.isActive {
-                Button("Start Next") {
-                    service.startNextQueuedItemNow()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "tray.full.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(palette.accent)
+                Text("UP NEXT QUEUE (\(service.downloadQueue.count))")
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(0.6)
+                    .foregroundStyle(palette.textPrimary)
+                Spacer()
+                if !service.stage.isActive {
+                    Button("Start Next") {
+                        service.startNextQueuedItemNow()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(palette.accentForeground)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(palette.accent))
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 10.5, weight: .bold))
-                .foregroundStyle(palette.accentForeground)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 5).fill(palette.accent))
+            }
+
+            ForEach(Array(service.downloadQueue.prefix(4).enumerated()), id: \.element.id) { index, item in
+                HStack(spacing: 7) {
+                    ZStack {
+                        if let img = service.queueThumbnails[item.id] {
+                            Image(nsImage: img)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                        } else {
+                            palette.inputFill
+                            Image(systemName: item.preset.systemImage)
+                                .font(.system(size: 9))
+                                .foregroundStyle(palette.accent)
+                        }
+                    }
+                    .frame(width: 38, height: 22)
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(index + 1). \(item.pageTitle ?? item.url)")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(palette.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text("\(item.platform) • \(item.preset.shortLabel)")
+                            .font(.system(size: 9, design: .monospaced))
+                            .foregroundStyle(palette.textMuted)
+                    }
+
+                    Spacer(minLength: 2)
+
+                    Button {
+                        service.removeQueuedItem(id: item.id)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(palette.textMuted)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6).fill(palette.inputFill))
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .glassCard(cornerRadius: 9)
+        .padding(.vertical, 8)
+        .glassCard(cornerRadius: 10)
     }
 
     private var footerActionsRow: some View {

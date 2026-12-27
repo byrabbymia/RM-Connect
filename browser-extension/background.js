@@ -346,21 +346,16 @@ async function grabMedia({
       : settings.autoStart;
   const browserName = detectBrowserName();
 
-  let streamURLs = Array.isArray(fallbackStreams) ? [...fallbackStreams] : [];
-  if (typeof tabId === "number" && tabId >= 0) {
-    const sniffed = await getStreamsForTab(tabId);
-    for (const s of sniffed) {
-      if (s?.url && !streamURLs.includes(s.url)) {
-        streamURLs.push(s.url);
-      }
+  const [sniffed, cookies] = await Promise.all([
+    typeof tabId === "number" && tabId >= 0 ? getStreamsForTab(tabId) : Promise.resolve([]),
+    settings.syncCookies ? collectRelevantCookies(url, referer || null) : Promise.resolve([])
+  ]);
+  for (const s of sniffed) {
+    if (s?.url && !streamURLs.includes(s.url)) {
+      streamURLs.push(s.url);
     }
   }
   streamURLs = streamURLs.filter((u) => typeof u === "string" && u !== url).slice(0, 8);
-
-  let cookies = [];
-  if (settings.syncCookies) {
-    cookies = await collectRelevantCookies(url, referer || null);
-  }
 
   try {
     const response = await fetch(`${BRIDGE_BASE_URL}/grab`, {

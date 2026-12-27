@@ -42,6 +42,13 @@
 
                     <Rectangle Height="1" Fill="{StaticResource BorderSubtle}" Margin="0,0,0,10" />
 
+                    <CheckBox x:Name="LaunchAtLoginCheckBox" Checked="OnToggleChanged" Unchecked="OnToggleChanged" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,8">
+                        <StackPanel>
+                            <TextBlock Text="Launch silently in background when Windows starts" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Text="Auto-starts RM Connect in the System Tray after every reboot" FontSize="10.5" Foreground="{StaticResource TextSecondary}" />
+                        </StackPanel>
+                    </CheckBox>
+
                     <CheckBox x:Name="KeepInTrayCheckBox" Checked="OnToggleChanged" Unchecked="OnToggleChanged" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,8">
                         <StackPanel>
                             <TextBlock Text="Keep listening in System Tray when closed" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextPrimary}" />

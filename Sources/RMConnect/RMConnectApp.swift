@@ -34,12 +34,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
-        let startMenuOnly = service?.appRunMode == .menuBarOnly
+        let launchedInBackground = CommandLine.arguments.contains("--background")
+        let startMenuOnly = launchedInBackground || service?.appRunMode == .menuBarOnly
         NSApp.setActivationPolicy(startMenuOnly ? .accessory : .regular)
 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if self.service?.appRunMode == .menuBarOnly {
+            if startMenuOnly {
                 for window in NSApp.windows where window.identifier?.rawValue == "main" || window.title == "RM Connect" {
                     window.orderOut(nil)
                 }
@@ -196,6 +197,10 @@ struct RMConnectApp: App {
                 }
                 Button("Smart Folder Routing…") {
                     folderSheetState.value = true
+                    appDelegate.bringMainWindowToFront()
+                }
+                Button("Preview Follow-for-Unlock…") {
+                    service.previewWelcomeGate()
                     appDelegate.bringMainWindowToFront()
                 }
                 Button("@byrabbymia on Instagram") {

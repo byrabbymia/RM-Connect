@@ -82,7 +82,7 @@ public struct BrowserGrabRequest: Codable, Equatable, Sendable {
     }
 }
 
-/// Download item queued when another browser grab arrives while a download is active.
+/// Download item queued when another grab arrives while a download is active.
 public struct QueuedGrabRequest: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let url: String
@@ -93,8 +93,11 @@ public struct QueuedGrabRequest: Identifiable, Equatable, Sendable {
     public let extensionBrowserName: String?
     public let referer: String?
     public let userAgent: String?
-    public let pageTitle: String?
+    public var pageTitle: String?
+    public var thumbnailURL: String?
+    public var platform: String
     public let fallbackStreams: [String]
+    public var cachedMetadata: VideoMetadata?
 
     public init(
         id: UUID = UUID(),
@@ -107,7 +110,10 @@ public struct QueuedGrabRequest: Identifiable, Equatable, Sendable {
         referer: String? = nil,
         userAgent: String? = nil,
         pageTitle: String? = nil,
-        fallbackStreams: [String] = []
+        thumbnailURL: String? = nil,
+        platform: String? = nil,
+        fallbackStreams: [String] = [],
+        cachedMetadata: VideoMetadata? = nil
     ) {
         self.id = id
         self.url = url
@@ -119,7 +125,58 @@ public struct QueuedGrabRequest: Identifiable, Equatable, Sendable {
         self.referer = referer
         self.userAgent = userAgent
         self.pageTitle = pageTitle
+        self.thumbnailURL = thumbnailURL ?? Self.quickThumbnailURL(for: url)
+        self.platform = platform ?? Self.quickPlatformName(for: url)
         self.fallbackStreams = fallbackStreams
+        self.cachedMetadata = cachedMetadata
+    }
+
+    public static func quickPlatformName(for rawURL: String) -> String {
+        let lower = rawURL.lowercased()
+        if lower.contains("youtube.com") || lower.contains("youtu.be") { return "YouTube" }
+        if lower.contains("instagram.com") { return "Instagram" }
+        if lower.contains("facebook.com") || lower.contains("fb.watch") { return "Facebook" }
+        if lower.contains("tiktok.com") { return "TikTok" }
+        if lower.contains("://x.com") || lower.contains(".x.com") || lower.contains("twitter.com") { return "X" }
+        if lower.contains("vimeo.com") { return "Vimeo" }
+        return "Web"
+    }
+
+    public static func quickThumbnailURL(for rawURL: String) -> String? {
+        guard let components = URLComponents(string: rawURL) else { return nil }
+        let host = (components.host ?? "").lowercased()
+        var videoID: String?
+        if host.contains("youtu.be") {
+            let candidate = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).split(separator: "/").first.map(String.init)
+            if let candidate, candidate.count == 11 { videoID = candidate }
+        } else if host.contains("youtube.com") {
+            if let v = components.queryItems?.first(where: { $0.name == "v" })?.value, v.count == 11 {
+                videoID = v
+            } else {
+                let parts = components.path.split(separator: "/").map(String.init)
+                if parts.count >= 2 && (parts[0] == "shorts" || parts[0] == "embed" || parts[0] == "live"), parts[1].count == 11 {
+                    videoID = parts[1]
+                }
+            }
+        }
+        guard let id = videoID else { return nil }
+        return "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"
+    }
+}
+
+public struct BridgeQueueItemSummary: Codable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let preset: String
+    public let platform: String
+    public let thumbnailURL: String?
+
+    public init(id: String, title: String, preset: String, platform: String, thumbnailURL: String? = nil) {
+        self.id = id
+        self.title = title
+        self.preset = preset
+        self.platform = platform
+        self.thumbnailURL = thumbnailURL
     }
 }
 
@@ -133,9 +190,11 @@ public struct BridgeHealthResponse: Codable, Equatable, Sendable {
     public let percent: Double
     public let activeURL: String?
     public let activeTitle: String?
+    public let activeThumbnailURL: String?
     public let speedText: String?
     public let etaText: String?
     public let queueCount: Int
+    public let queueItems: [BridgeQueueItemSummary]?
     public let ytDlpAvailable: Bool
     public let ffmpegAvailable: Bool
     public let supportsExtensionCookies: Bool
@@ -143,15 +202,17 @@ public struct BridgeHealthResponse: Codable, Equatable, Sendable {
     public init(
         ok: Bool,
         app: String = "RM Connect",
-        version: String = "3.0.0",
+        version: String = "3.1.0",
         port: Int,
         stage: String,
         percent: Double,
         activeURL: String?,
         activeTitle: String? = nil,
+        activeThumbnailURL: String? = nil,
         speedText: String? = nil,
         etaText: String? = nil,
         queueCount: Int,
+        queueItems: [BridgeQueueItemSummary]? = nil,
         ytDlpAvailable: Bool,
         ffmpegAvailable: Bool,
         supportsExtensionCookies: Bool = true
@@ -164,9 +225,11 @@ public struct BridgeHealthResponse: Codable, Equatable, Sendable {
         self.percent = percent
         self.activeURL = activeURL
         self.activeTitle = activeTitle
+        self.activeThumbnailURL = activeThumbnailURL
         self.speedText = speedText
         self.etaText = etaText
         self.queueCount = queueCount
+        self.queueItems = queueItems
         self.ytDlpAvailable = ytDlpAvailable
         self.ffmpegAvailable = ffmpegAvailable
         self.supportsExtensionCookies = supportsExtensionCookies

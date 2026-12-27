@@ -19,15 +19,18 @@ struct URLInputCard: View {
                         .font(.system(size: 13))
                         .foregroundStyle(palette.textPrimary)
                         .focused($isURLFocused)
-                        .disabled(service.stage.isActive)
                         .onChange(of: service.urlInput) { _, newValue in
                             service.handleURLTextChanged(newValue)
                         }
                         .onSubmit {
-                            service.fetchInfo(force: true)
+                            if service.stage.isActive {
+                                service.enqueueOrDownloadCurrentURL()
+                            } else {
+                                service.fetchInfo(force: true)
+                            }
                         }
 
-                    if !service.urlInput.isEmpty && !service.stage.isActive {
+                    if !service.urlInput.isEmpty {
                         IconMicroButton(
                             systemName: "xmark.circle.fill",
                             helpText: "Clear URL"
@@ -42,7 +45,6 @@ struct URLInputCard: View {
                     ) {
                         service.pasteFromClipboardAndFetch()
                     }
-                    .disabled(service.stage.isActive)
                 }
                 .padding(.horizontal, 11)
                 .frame(height: 36)
@@ -63,6 +65,29 @@ struct URLInputCard: View {
                     isEnabled: service.canFetchInfo
                 ) {
                     service.fetchInfo(force: true)
+                }
+
+                if service.stage.isActive {
+                    Button {
+                        service.enqueueOrDownloadCurrentURL()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 12, weight: .bold))
+                            Text("Queue")
+                                .font(.system(size: 12.5, weight: .bold))
+                        }
+                        .foregroundStyle(service.canEnqueueOrDownload ? palette.accentForeground : palette.textMuted)
+                        .padding(.horizontal, 11)
+                        .frame(height: 36)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(service.canEnqueueOrDownload ? palette.accent : palette.card)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!service.canEnqueueOrDownload)
+                    .help("Add this video to Up Next download queue")
                 }
             }
 

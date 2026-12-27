@@ -1,8 +1,11 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using RMConnect.Core.Models;
 using RMConnect.Core.Services;
@@ -20,6 +23,7 @@ public partial class MainWindow : Window
     private bool _isUpdatingUiFromService;
     private bool _proToolsExpanded;
     private bool _showingLogsTab;
+    private bool _isUnlockingFollowGate;
 
     private static readonly CookieBrowser[] ComboBrowsers =
     {
@@ -138,9 +142,11 @@ public partial class MainWindow : Window
                 UrlTextBox.Text = _service.UrlInput;
 
             UrlPlaceholder.Visibility = string.IsNullOrEmpty(_service.UrlInput) ? Visibility.Visible : Visibility.Collapsed;
-            ClearUrlBtn.Visibility = (!string.IsNullOrEmpty(_service.UrlInput) && !_service.Stage.IsActive) ? Visibility.Visible : Visibility.Collapsed;
-            UrlTextBox.IsEnabled = !_service.Stage.IsActive;
-            PasteBtn.IsEnabled = !_service.Stage.IsActive;
+            ClearUrlBtn.Visibility = !string.IsNullOrEmpty(_service.UrlInput) ? Visibility.Visible : Visibility.Collapsed;
+            UrlTextBox.IsEnabled = true;
+            PasteBtn.IsEnabled = true;
+            QueueAddBtn.Visibility = _service.Stage.IsActive ? Visibility.Visible : Visibility.Collapsed;
+            QueueAddBtn.IsEnabled = _service.CanEnqueueOrDownload;
             ClipboardWatchCheckBox.IsChecked = _service.AutoMonitorClipboard;
 
             FetchBtn.IsEnabled = _service.CanFetchInfo;
@@ -250,7 +256,7 @@ public partial class MainWindow : Window
             SaveThumbCheckBox.IsChecked = cust.AlsoSaveThumbnail;
 
             var sIdx = Array.IndexOf(StreamCounts, cust.ConcurrentFragments);
-            if (sIdx < 0) sIdx = 2; // default 4x
+            if (sIdx < 0) sIdx = 3; // default 8x
             if (StreamsCountCombo.SelectedIndex != sIdx) StreamsCountCombo.SelectedIndex = sIdx;
 
             UpdateEngineBtn.Content = _service.IsUpdatingYtDlp
@@ -294,6 +300,7 @@ public partial class MainWindow : Window
 
             SyncQueueUi();
             SyncLogsUi();
+            SyncWelcomeOverlay();
         }
         finally
         {
@@ -353,8 +360,82 @@ public partial class MainWindow : Window
     private void SyncQueueUi()
     {
         QueuePanelBorder.Visibility = _service.DownloadQueue.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        QueueHeadingText.Text = $"QUEUED ({_service.DownloadQueue.Count})";
+        QueueHeadingText.Text = $"UP NEXT QUEUE ({_service.DownloadQueue.Count})";
         DownloadNextBtn.Visibility = !_service.Stage.IsActive ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SyncWelcomeOverlay()
+    {
+        var shouldShow = _service.IsWelcomeGatePresented;
+        if (shouldShow && FollowUnlockOverlay.Visibility != Visibility.Visible)
+        {
+            _isUnlockingFollowGate = false;
+            UnlockProgressPanel.Visibility = Visibility.Collapsed;
+            UnlockStepProgressBar.Value = 0;
+            FollowAndUnlockBtn.IsEnabled = true;
+            FollowAndUnlockLabel.Text = "Follow @byrabbymia & Unlock";
+            FollowUnlockOverlay.Opacity = 0;
+            UnlockCardScale.ScaleX = 0.92;
+            UnlockCardScale.ScaleY = 0.92;
+            FollowUnlockOverlay.Visibility = Visibility.Visible;
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            FollowUnlockOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+            UnlockCardScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(320)) { EasingFunction = ease });
+            UnlockCardScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(320)) { EasingFunction = ease });
+
+            var pulse = new DoubleAnimation(0.92, 1.08, TimeSpan.FromSeconds(1.8))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            UnlockHaloScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, pulse);
+            UnlockHaloScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, pulse);
+        }
+        else if (!shouldShow && FollowUnlockOverlay.Visibility == Visibility.Visible)
+        {
+            FollowUnlockOverlay.Visibility = Visibility.Collapsed;
+            UnlockHaloScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, null);
+            UnlockHaloScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, null);
+        }
+    }
+
+    private async void OnFollowAndUnlockClick(object sender, RoutedEventArgs e)
+    {
+        if (_isUnlockingFollowGate) return;
+        _isUnlockingFollowGate = true;
+        _service.OpenCreatorInstagram();
+
+        FollowAndUnlockBtn.IsEnabled = false;
+        FollowAndUnlockLabel.Text = "Opening Instagram...";
+        UnlockProgressPanel.Visibility = Visibility.Visible;
+        UnlockStepStatusText.Text = "Opening @byrabbymia on Instagram...";
+        UnlockStepPctText.Text = "15%";
+        UnlockStepProgressBar.Value = 15;
+
+        await Task.Delay(750);
+        if (!IsLoaded) return;
+        UnlockStepStatusText.Text = "Verifying follow • ফলো করা হচ্ছে...";
+        FollowAndUnlockLabel.Text = "Unlocking...";
+        UnlockStepPctText.Text = "68%";
+        UnlockStepProgressBar.Value = 68;
+
+        await Task.Delay(900);
+        if (!IsLoaded) return;
+        UnlockStepStatusText.Text = "Unlocked! Welcome to RM Connect v3.1";
+        UnlockStepPctText.Text = "100%";
+        UnlockStepProgressBar.Value = 100;
+
+        await Task.Delay(350);
+        if (!IsLoaded) return;
+        _isUnlockingFollowGate = false;
+        _service.CompleteCreatorUnlock();
+    }
+
+    private void OnQuickUnlockClick(object sender, RoutedEventArgs e)
+    {
+        _isUnlockingFollowGate = false;
+        _service.CompleteCreatorUnlock();
     }
 
     private void SyncLogsUi()
@@ -411,6 +492,15 @@ public partial class MainWindow : Window
     private void OnClearUrlClick(object sender, RoutedEventArgs e) => _service.ClearUrl();
     private void OnPasteClick(object sender, RoutedEventArgs e) => _service.PasteFromClipboardAndFetch();
     private void OnFetchClick(object sender, RoutedEventArgs e) => _ = _service.FetchInfoAsync(force: true);
+    private void OnAddToQueueClick(object sender, RoutedEventArgs e) => _service.EnqueueOrDownloadCurrentUrl();
+    private void OnMoveQueueUpClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement el && el.Tag is Guid id) _service.MoveQueuedItemUp(id);
+    }
+    private void OnRemoveQueueItemClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement el && el.Tag is Guid id) _service.RemoveQueuedItem(id);
+    }
     private void OnDownloadThumbnailClick(object sender, RoutedEventArgs e) => _ = _service.DownloadCurrentThumbnailAsync(revealAfterSave: true);
     private void OnStartDownloadClick(object sender, RoutedEventArgs e) => _ = _service.StartDownloadAsync();
     private void OnCancelClick(object sender, RoutedEventArgs e) => _service.CancelDownload();
@@ -510,4 +600,31 @@ public partial class MainWindow : Window
                 _service.ChooseCookiesFile();
         }
     }
+}
+
+public sealed class BytesToBitmapConverter : IValueConverter
+{
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is not byte[] bytes || bytes.Length == 0) return null;
+        try
+        {
+            var bmp = new BitmapImage();
+            using var ms = new MemoryStream(bytes);
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = 120;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
 }

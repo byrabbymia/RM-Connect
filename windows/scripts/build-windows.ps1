@@ -42,7 +42,7 @@ Copy-Item (Join-Path $VendorBin "*.exe") $BinOut -Force
 Copy-Item $ExtSrc (Join-Path $PortableDir "BrowserExtension") -Recurse -Force
 
 $ReadmeTxt = @"
-RM Connect v3.0.0 — Windows (x64) Video, Audio & Thumbnail Downloader
+RM Connect v3.1.0 — Windows (x64) Video, Audio & Thumbnail Downloader
 by @byrabbymia (https://www.instagram.com/byrabbymia/)
 
 QUICK START:

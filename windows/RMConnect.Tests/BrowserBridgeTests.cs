@@ -80,7 +80,44 @@ public sealed class BrowserBridgeTests
                 startBrowserBridge: false);
 
             Assert.False(svc.AutoBringToFrontOnGrab);
+            Assert.True(svc.LaunchAtLogin);
+            Assert.Equal(8, svc.Customization.ConcurrentFragments);
+            Assert.False(svc.HasUnlockedCreatorGate);
             Assert.Equal("https://www.instagram.com/byrabbymia/", YTDLPService.CreatorInstagramUrl);
+
+            svc.CompleteCreatorUnlock();
+            Assert.True(svc.HasUnlockedCreatorGate);
+            Assert.False(svc.IsWelcomeGatePresented);
+
+            Assert.Equal(
+                "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg",
+                QueuedGrabRequest.QuickThumbnailUrl("https://www.youtube.com/watch?v=jNQXAC9IVRw"));
+            Assert.Equal(
+                "YouTube",
+                QueuedGrabRequest.QuickPlatformName("https://youtu.be/jNQXAC9IVRw"));
+
+            svc.EnqueuePreparedItem(new QueuedGrabRequest(
+                Guid.NewGuid(),
+                "https://youtu.be/jNQXAC9IVRw",
+                FormatPreset.Hd1080,
+                "Extension"));
+            svc.EnqueuePreparedItem(new QueuedGrabRequest(
+                Guid.NewGuid(),
+                "https://www.instagram.com/reel/C0123456/",
+                FormatPreset.BestMP4,
+                "RM Connect",
+                pageTitle: "Second Reel"));
+
+            Assert.Equal(2, svc.DownloadQueue.Count);
+            svc.MoveQueuedItemUp(svc.DownloadQueue[1].Id);
+            Assert.Equal("Second Reel", svc.DownloadQueue[0].PageTitle);
+
+            var health = svc.CurrentBridgeHealth();
+            Assert.Equal("3.1.0", health.Version);
+            Assert.Equal(2, health.QueueCount);
+            Assert.NotNull(health.QueueItems);
+            Assert.Equal(2, health.QueueItems!.Count);
+            Assert.Equal("https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg", health.QueueItems[1].ThumbnailUrl);
 
             var resp = svc.HandleIncomingBrowserGrab(new BrowserGrabRequest
             {
@@ -120,7 +157,7 @@ public sealed class BrowserBridgeTests
             {
                 Ok = true,
                 App = "RM Connect",
-                Version = "3.0.0",
+                Version = "3.1.0",
                 Port = 47921,
                 Stage = "idle",
                 YtDlpAvailable = true,
@@ -150,7 +187,7 @@ public sealed class BrowserBridgeTests
         using var healthResp = await client.SendAsync(healthReq);
         Assert.Equal(HttpStatusCode.OK, healthResp.StatusCode);
         var healthJson = await healthResp.Content.ReadAsStringAsync();
-        Assert.Contains("\"version\":\"3.0.0\"", healthJson);
+        Assert.Contains("\"version\":\"3.1.0\"", healthJson);
         Assert.Equal("chrome-extension://testext123", healthResp.Headers.GetValues("Access-Control-Allow-Origin").First());
 
         using var evilReq = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{port}/health");

@@ -450,7 +450,7 @@ public struct DownloadCustomization: Equatable, Codable, Sendable {
         embedChapters: Bool = true,
         embedMetadata: Bool = true,
         alsoSaveThumbnail: Bool = false,
-        concurrentFragments: Int = 4,
+        concurrentFragments: Int = 8,
         filenameTemplatePreset: FilenameTemplatePreset = .titleDefault,
         customFilenameTemplate: String = "%(title).180B [%(height|Best)sp].%(ext)s"
     ) {
@@ -782,5 +782,40 @@ public struct ToolPaths: Equatable, Sendable {
             }
         }
         return fallback
+    }
+}
+
+public enum AppLoginItemManager {
+    public static let agentLabel = "ai.byrabbymia.RMConnect"
+
+    public static func launchAgentPlistURL() -> URL {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return home.appendingPathComponent("Library/LaunchAgents/\(agentLabel).plist")
+    }
+
+    public static func sync(enabled: Bool, executablePath: String? = Bundle.main.executablePath) {
+        let fm = FileManager.default
+        let plistURL = launchAgentPlistURL()
+
+        if !enabled {
+            try? fm.removeItem(at: plistURL)
+            return
+        }
+
+        guard let executablePath, !executablePath.isEmpty else { return }
+        try? fm.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        let plist: [String: Any] = [
+            "Label": agentLabel,
+            "ProgramArguments": [executablePath, "--background"],
+            "RunAtLoad": true,
+            "KeepAfterExit": false,
+            "ProcessType": "Interactive",
+            "LimitLoadToSessionType": "Aqua"
+        ]
+
+        if let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) {
+            try? data.write(to: plistURL, options: .atomic)
+        }
     }
 }

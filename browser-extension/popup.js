@@ -12,9 +12,13 @@ const streamsCard = document.getElementById("streams-card");
 const streamsHeading = document.getElementById("streams-heading");
 const streamsList = document.getElementById("streams-list");
 const progressCard = document.getElementById("active-progress-card");
+const activeTitleEl = document.getElementById("active-title");
 const stageLabelEl = document.getElementById("active-stage-label");
 const percentEl = document.getElementById("active-percent");
 const progressFill = document.getElementById("active-progress-fill");
+const queueCard = document.getElementById("queue-card");
+const queueHeading = document.getElementById("queue-heading");
+const queueList = document.getElementById("queue-list");
 const presetButtons = Array.from(document.querySelectorAll(".preset-btn"));
 const toggleAutostart = document.getElementById("toggle-autostart");
 const toggleFloating = document.getElementById("toggle-floating");
@@ -257,6 +261,42 @@ function renderStreamsList() {
   }
 }
 
+function renderQueueList(items) {
+  if (!queueCard || !queueList) return;
+  if (!Array.isArray(items) || items.length === 0) {
+    queueCard.hidden = true;
+    while (queueList.firstChild) queueList.removeChild(queueList.firstChild);
+    return;
+  }
+  queueCard.hidden = false;
+  queueHeading.textContent = `UP NEXT QUEUE (${items.length})`;
+  while (queueList.firstChild) queueList.removeChild(queueList.firstChild);
+
+  items.forEach((item, idx) => {
+    const row = document.createElement("div");
+    row.className = "queue-row";
+    if (item.thumbnailURL && /^https?:\/\//i.test(item.thumbnailURL)) {
+      const img = document.createElement("img");
+      img.className = "queue-thumb";
+      img.src = item.thumbnailURL;
+      img.alt = "";
+      row.appendChild(img);
+    }
+    const meta = document.createElement("div");
+    meta.className = "queue-meta";
+    const t = document.createElement("div");
+    t.className = "queue-title";
+    t.textContent = `${idx + 1}. ${item.title || "Queued Video"}`;
+    const sub = document.createElement("div");
+    sub.className = "queue-sub";
+    sub.textContent = `${item.platform || "Web"} • ${item.preset || "Best MP4"}`;
+    meta.appendChild(t);
+    meta.appendChild(sub);
+    row.appendChild(meta);
+    queueList.appendChild(row);
+  });
+}
+
 async function refreshHealth() {
   const health = await chrome.runtime.sendMessage({ type: "CHECK_HEALTH" });
   if (health?.online) {
@@ -270,13 +310,23 @@ async function refreshHealth() {
       stageLabelEl.textContent = `RM CONNECT MENU BAR${speed}`;
       percentEl.textContent = `${pct}%`;
       progressFill.style.width = `${pct}%`;
+      if (activeTitleEl) {
+        if (health.activeTitle) {
+          activeTitleEl.textContent = health.activeTitle;
+          activeTitleEl.hidden = false;
+        } else {
+          activeTitleEl.hidden = true;
+        }
+      }
     } else {
       progressCard.hidden = true;
     }
+    renderQueueList(health.queueItems);
   } else {
     statusDot.classList.remove("online");
     statusText.textContent = "App Closed (Auto-Launch)";
     progressCard.hidden = true;
+    renderQueueList([]);
   }
 }
 

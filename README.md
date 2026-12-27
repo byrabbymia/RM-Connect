@@ -34,7 +34,14 @@
 
 ---
 
-## What's New in `v3.0.0`
+## What's New in `v3.1.0`
+
+- **Always-On Background Mode & Auto-Start at Boot (macOS + Windows):** Lightweight background agent starts automatically & silently (`--background`) whenever your Mac or Windows PC turns on, keeping the Chrome/Edge/Brave bridge (`127.0.0.1:47921`), live Menu Bar / System Tray progress, and per-quality smart folders always ready.
+- **Sequential Multi-Download Queue with Visual Thumbnails:** Queue 5–10+ reels or videos back-to-back from the Desktop app, Menu Bar, or Chrome Extension even while another video is actively downloading. Track an ordered **Up Next Queue** list showing **video thumbnails**, titles, platforms, quality presets, and reorder (`↑`) / remove (`✕`) controls.
+- **Maximum Speed & Instant Grab Start:** Default **8x parallel fragments** (`concurrentFragments = 8`), fast socket timeouts (`--socket-timeout 8/10 --no-mtime`), 10-minute session cache skipping locked browser cookie DBs, background metadata/thumbnail prefetching for queued links, and parallelized cookie + `.m3u8` stream collection in the extension.
+- **Animated First-Launch "Follow for Unlock" Onboarding (`@byrabbymia`):** Sleek Electric Blue (`#315CFF`) & Ink Black (`#080B12`) glass welcome card (`ফলো ফর আনলক • FOLLOW FOR UNLOCK`) featuring `@byrabbymia` on Instagram.
+
+## Previous `v3.0.0` Highlights
 
 - **@byrabbymia Brand System (`#315CFF` + `#080B12`):** Full **RM Connect** identity across macOS, Windows, and Chrome/Edge/Brave extension — curved Electric Blue glass motif, Ink Black surfaces, Off White (`#F5F6FA`) high-contrast typography, and the iconic joined `RM` blue square mark.
 - **Direct 1-Click `Thumbnail JPG` + Quality Picker Inside Browser Popover (`v3.0.0`):** Click `▾` on any **▪ RM Connect ▾** site pill *(or open the extension popup)* to grab full-resolution `.jpg` thumbnails silently to your `Thumbnails` folder, or switch quality across 8 creator presets (`4K / Max`, `1080p HD`, `Best MP4`, `Apple ProRes 422`, `Audio WAV`, `FLAC`, `MP3`, `M4A`) without opening the main desktop window.
@@ -61,7 +68,7 @@
 
 ---
 
-## Browser Extension (`RM Connect v3.0.0`)
+## Browser Extension (`RM Connect v3.1.0`)
 
 1. Open **RM Connect** → click **`Connect`** (`⌘⇧B` on macOS, `Ctrl+Shift+B` on Windows) → **Reveal Extension Folder** *(or unzip **`RMConnect-BrowserExtension.zip`** from Releases)*.
 2. Open `chrome://extensions` *(or `edge://extensions` / `brave://extensions` / `arc://extensions`)* and turn **Developer mode** ON.

@@ -81,8 +81,10 @@ public enum YTDLPParser {
     ) -> [String] {
         var args = [
             "--dump-single-json",
+            "--skip-download",
             "--no-playlist",
             "--no-warnings",
+            "--socket-timeout", "8",
             "--color", "never",
             "--ffmpeg-location", ffmpegLocation
         ]
@@ -147,6 +149,10 @@ public enum YTDLPParser {
             "--no-playlist",
             "--newline",
             "--progress",
+            "--no-mtime",
+            "--socket-timeout", "10",
+            "--retries", "3",
+            "--fragment-retries", "3",
             "--color", "never",
             "--no-simulate",
             "--ffmpeg-location", ffmpegLocation
