@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "RM Connect — Video & Thumbnail Companion",
+  "version": "3.0.0",
+  "description": "Apple transparent-border glass companion by @byrabbymia — 1-click Video, 4K/1080p/Audio Quality Picker & direct Thumbnail JPG grab without overlapping the player.",
+  "permissions": [
+    "activeTab",
+    "contextMenus",
+    "storage",
+    "cookies",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "RM Connect — Video & Thumbnail",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "sites/common.js",
+        "sites/youtube.js",
+        "sites/facebook.js",
+        "sites/instagram.js",
+        "sites/social.js",
+        "sites/generic.js",
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
