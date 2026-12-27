@@ -70,6 +70,7 @@
   }
 
   function scheduleUpdate(x = null, y = null) {
+    if (document.hidden) return;
     if (x !== null && y !== null) {
       lastPointer = { x, y };
     }
@@ -119,12 +120,44 @@
     setTimeout(() => scheduleUpdate(), 150);
   });
 
-  const observer = new MutationObserver(() => scheduleUpdate());
+  function isOwnMutation(mutations) {
+    for (const m of mutations) {
+      const target = m.target;
+      if (target instanceof Element && (target.closest("[data-rmconnect-yt], [data-rmconnect-fb], [data-rmconnect-ig], [data-rmconnect-social], #rmconnect-edge-dock-host, #rmconnect-native-popover-host"))) {
+        continue;
+      }
+      for (const n of m.addedNodes) {
+        if (n instanceof Element && (n.hasAttribute("data-rmconnect-yt") || n.hasAttribute("data-rmconnect-fb") || n.hasAttribute("data-rmconnect-ig") || n.hasAttribute("data-rmconnect-social") || n.id === "rmconnect-edge-dock-host" || n.id === "rmconnect-native-popover-host")) {
+          continue;
+        }
+        return false;
+      }
+      if (m.removedNodes.length > 0) {
+        for (const n of m.removedNodes) {
+          if (n instanceof Element && (n.hasAttribute("data-rmconnect-yt") || n.hasAttribute("data-rmconnect-fb") || n.hasAttribute("data-rmconnect-ig") || n.hasAttribute("data-rmconnect-social") || n.id === "rmconnect-edge-dock-host" || n.id === "rmconnect-native-popover-host")) {
+            continue;
+          }
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) scheduleUpdate();
+  });
+
+  const observer = new MutationObserver((mutations) => {
+    if (!isOwnMutation(mutations)) scheduleUpdate();
+  });
   if (document.body) {
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
-  setInterval(() => scheduleUpdate(), 850);
+  setInterval(() => {
+    if (!document.hidden) scheduleUpdate();
+  }, 1100);
   syncSettings();
   scheduleUpdate();
 })();

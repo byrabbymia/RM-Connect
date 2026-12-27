@@ -96,16 +96,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         activateMainWindowAction?()
         NSApp.activate(ignoringOtherApps: true)
-        for window in NSApp.windows where window.identifier?.rawValue == "main" || window.title == "RM Connect" {
-            Self.configure(window: window, themeMode: service?.themeMode ?? .electricGlass)
-            window.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak self] in
+            for window in NSApp.windows where window.identifier?.rawValue == "main" || window.title == "RM Connect" {
+                Self.configure(window: window, themeMode: self?.service?.themeMode ?? .electricGlass)
+                window.makeKeyAndOrderFront(nil)
+            }
         }
     }
 
     @MainActor
     static func configure(window: NSWindow, themeMode: AppThemeMode) {
         let isGlass = themeMode != .inkBlack
-        window.backgroundColor = isGlass ? .clear : NSColor.black
+        window.backgroundColor = isGlass ? .clear : NSColor(red: 8.0 / 255.0, green: 11.0 / 255.0, blue: 18.0 / 255.0, alpha: 1.0)
         window.isOpaque = !isGlass
         window.hasShadow = true
         window.titlebarAppearsTransparent = true
@@ -118,10 +120,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct WindowConfigurator: NSViewRepresentable {
     let themeMode: AppThemeMode
 
+    final class Coordinator {
+        weak var lastWindow: NSWindow?
+        var lastThemeMode: AppThemeMode?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
             if let window = view.window {
+                context.coordinator.lastWindow = window
+                context.coordinator.lastThemeMode = themeMode
                 AppDelegate.configure(window: window, themeMode: themeMode)
             }
         }
@@ -130,7 +143,10 @@ struct WindowConfigurator: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         DispatchQueue.main.async {
-            if let window = nsView.window {
+            guard let window = nsView.window else { return }
+            if context.coordinator.lastWindow !== window || context.coordinator.lastThemeMode != themeMode {
+                context.coordinator.lastWindow = window
+                context.coordinator.lastThemeMode = themeMode
                 AppDelegate.configure(window: window, themeMode: themeMode)
             }
         }
@@ -271,6 +287,7 @@ private struct MenuBarStatusLabel: View {
                 let speed = service.progress.speedText
                 Text(speed == "--" ? service.progress.percentText : "\(service.progress.percentText) • \(speed)")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
             } else if !service.downloadQueue.isEmpty {
                 Text("Q:\(service.downloadQueue.count)")
                     .font(.system(size: 10.5, weight: .bold, design: .monospaced))

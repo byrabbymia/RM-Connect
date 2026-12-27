@@ -714,7 +714,9 @@ public struct ToolPaths: Equatable, Sendable {
 
         let bundleBin = Self.appBundledBinDirectory()
         let vendorBin = Self.devVendorBinDirectory()
-        if let bundleBin, resolvedYtDlp.hasPrefix(bundleBin), resolvedFfmpeg.hasPrefix(bundleBin) {
+        let userBin = Self.userManagedBinDirectory()
+        let ytDlpFromUser = userBin.map { resolvedYtDlp.hasPrefix($0) } ?? false
+        if let bundleBin, (resolvedYtDlp.hasPrefix(bundleBin) || ytDlpFromUser), resolvedFfmpeg.hasPrefix(bundleBin) {
             self.bundledBinDirectory = bundleBin
             self.isStandaloneBundled = true
         } else if let vendorBin, resolvedYtDlp.hasPrefix(vendorBin), resolvedFfmpeg.hasPrefix(vendorBin) {
@@ -753,8 +755,18 @@ public struct ToolPaths: Equatable, Sendable {
         return nil
     }
 
+    public static func userManagedBinDirectory() -> String? {
+        guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return support.appendingPathComponent("RM Connect/bin", isDirectory: true).path
+    }
+
     private static func candidateBinDirectories() -> [String] {
         var dirs: [String] = []
+        if appBundledBinDirectory() != nil, let userBin = userManagedBinDirectory() {
+            dirs.append(userBin)
+        }
         if let bundled = appBundledBinDirectory() { dirs.append(bundled) }
         if let vendor = devVendorBinDirectory() { dirs.append(vendor) }
         dirs.append(contentsOf: ["/opt/homebrew/bin", "/usr/local/bin"])

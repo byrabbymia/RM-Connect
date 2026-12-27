@@ -245,6 +245,7 @@ struct GlassWindowBackdrop: View {
                             .rotationEffect(.degrees(-8))
                             .offset(x: -geo.size.width * 0.26, y: geo.size.height * 0.34)
                     }
+                    .drawingGroup(opaque: false)
                     .allowsHitTesting(false)
                 }
                 .ignoresSafeArea()
@@ -252,6 +253,28 @@ struct GlassWindowBackdrop: View {
                 ThemePalette.inkBlack
                     .ignoresSafeArea()
             }
+        }
+    }
+}
+
+struct SheetWindowBackdrop: View {
+    let palette: ThemePalette
+
+    var body: some View {
+        ZStack {
+            ThemePalette.inkBlack
+                .ignoresSafeArea()
+
+            RadialGradient(
+                colors: [
+                    ThemePalette.electricBlue.opacity(0.16),
+                    Color.clear
+                ],
+                center: .topLeading,
+                startRadius: 15,
+                endRadius: 340
+            )
+            .ignoresSafeArea()
         }
     }
 }
@@ -266,7 +289,6 @@ struct GlassCardModifier: ViewModifier {
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(palette.card)
-                    .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 4)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)

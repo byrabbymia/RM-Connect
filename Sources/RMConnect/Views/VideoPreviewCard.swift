@@ -215,15 +215,29 @@ struct VideoPreviewCard: View {
 
             Spacer(minLength: 6)
 
-            Button("Retry") {
-                service.fetchInfo(force: true)
+            HStack(spacing: 6) {
+                if message.localizedCaseInsensitiveContains("cookies.txt") || message.localizedCaseInsensitiveContains("Full Disk Access") {
+                    Button("cookies.txt…") {
+                        service.chooseCookiesFile()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(palette.inputFill))
+                }
+
+                Button("Retry") {
+                    service.fetchInfo(force: true)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(palette.accentForeground)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 6).fill(palette.accent))
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(palette.accentForeground)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 6).fill(palette.accent))
         }
         .padding(11)
         .glassCard(cornerRadius: 13, highlightBorder: palette.error.opacity(0.45))

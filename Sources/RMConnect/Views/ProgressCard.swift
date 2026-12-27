@@ -61,6 +61,7 @@ struct ProgressCard: View {
 
                 Text(service.progress.percentText)
                     .font(.system(size: 13.5, weight: .heavy, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(palette.accent)
             }
 
@@ -230,50 +231,44 @@ struct SignalProgressBar: View {
         GeometryReader { geo in
             let width = max(geo.size.width, 1)
             let clamped = min(max(fraction, 0), 1)
-            let fillWidth = isIndeterminate
-                ? width * 0.34
-                : max(clamped > 0 ? 12 : 0, width * clamped)
+            let barGradient = LinearGradient(
+                colors: [palette.accentPressed, palette.accent, palette.accentHover],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
 
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(palette.inputFill)
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(palette.border, lineWidth: 0.75)
-                    )
 
                 if isIndeterminate {
-                    TimelineView(.animation) { context in
-                        let cycle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
-                        let travel = width + fillWidth
-                        let xOffset = -fillWidth + travel * cycle
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                        let cycle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.25) / 1.25
+                        let segWidth = max(44, width * 0.34)
+                        let xOffset = -segWidth + (width + segWidth) * cycle
 
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [palette.accentPressed, palette.accent, palette.accentHover],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: fillWidth)
-                            .offset(x: xOffset)
+                        ZStack(alignment: .leading) {
+                            Color.clear
+                            Capsule()
+                                .fill(barGradient)
+                                .frame(width: segWidth, height: 8)
+                                .offset(x: xOffset)
+                        }
+                        .frame(width: width, height: 8)
                     }
-                    .clipShape(Capsule())
                 } else {
                     Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [palette.accentPressed, palette.accent, palette.accentHover],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: fillWidth)
-                        .shadow(color: palette.accent.opacity(0.45), radius: 6, y: 0)
-                        .animation(.easeOut(duration: 0.2), value: fillWidth)
+                        .fill(barGradient)
+                        .frame(width: clamped > 0 ? max(8, width * clamped) : 0, height: 8)
+                        .animation(.easeOut(duration: 0.16), value: clamped)
                 }
             }
+            .frame(width: width, height: 8)
+            .clipShape(Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(palette.border, lineWidth: 0.75)
+            )
         }
         .frame(height: 8)
     }

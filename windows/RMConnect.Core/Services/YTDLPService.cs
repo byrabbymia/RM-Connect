@@ -87,6 +87,11 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
     private readonly List<string> _activeDownloadLines = new();
     private int _streamIndex;
     private string _currentStreamLabel = "Downloading...";
+    private double _highestOverallFraction;
+    private DateTimeOffset _lastProgressEmitUtc = DateTimeOffset.MinValue;
+    private int _lastLoggedMilestone = -1;
+    private bool _activePresetIsAudioOnly;
+    private bool _activeExpectsDualStreams;
     private string? _requestReferer;
     private string? _requestUserAgent;
     private string? _requestPageTitle;
@@ -994,6 +999,13 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         _capturedOutputPath = null;
         _activeDownloadLines.Clear();
         _streamIndex = 0;
+        _highestOverallFraction = 0;
+        _lastProgressEmitUtc = DateTimeOffset.MinValue;
+        _lastLoggedMilestone = -1;
+        _activePresetIsAudioOnly = SelectedPreset.IsAudioOnly();
+        var lowerUrl = normalized.ToLowerInvariant();
+        _activeExpectsDualStreams = !_activePresetIsAudioOnly &&
+            (lowerUrl.Contains("youtube.com") || lowerUrl.Contains("youtu.be") || lowerUrl.Contains("vimeo.com") || lowerUrl.Contains("twitch.tv"));
         _currentStreamLabel = SelectedPreset.IsAudioOnly()
             ? $"Downloading audio → {route.Category.ShortTag()}..."
             : $"Downloading → {route.Category.ShortTag()}...";
@@ -1030,6 +1042,9 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
                     _capturedOutputPath = null;
                     _activeDownloadLines.Clear();
                     _streamIndex = 0;
+                    _highestOverallFraction = 0;
+                    _lastProgressEmitUtc = DateTimeOffset.MinValue;
+                    _lastLoggedMilestone = -1;
                     Progress = new DownloadProgress(0, "0%", "--", "--", "", "Downloading sniffed stream...", true);
 
                     result = await RunDownloadWithCookieFallbackAsync(
@@ -1084,7 +1099,10 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         {
             var thumbDir = _folderRouting.ResolveThumbnailDirectory(fallbackDir);
             var baseName = Path.GetFileNameWithoutExtension(videoPath);
-            var currentThumb = Path.Combine(Path.GetDirectoryName(videoPath) ?? fallbackDir, baseName + ".jpg");
+            var parent = Path.GetDirectoryName(videoPath) ?? fallbackDir;
+            var jpg = Path.Combine(parent, baseName + ".jpg");
+            var jpeg = Path.Combine(parent, baseName + ".jpeg");
+            var currentThumb = File.Exists(jpg) ? jpg : jpeg;
             if (!File.Exists(currentThumb)) return;
             var targetThumb = Path.Combine(thumbDir, baseName + ".jpg");
             if (string.Equals(Path.GetFullPath(currentThumb), Path.GetFullPath(targetThumb), StringComparison.OrdinalIgnoreCase)) return;
@@ -1129,6 +1147,9 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
             _capturedOutputPath = null;
             _activeDownloadLines.Clear();
             _streamIndex = 0;
+            _highestOverallFraction = 0;
+            _lastProgressEmitUtc = DateTimeOffset.MinValue;
+            _lastLoggedMilestone = -1;
             Progress = new DownloadProgress(0, "0%", "--", "--", "", "Retrying without cookies...", true);
 
             exitCode = await ExecuteDownloadPassAsync(
@@ -1615,6 +1636,7 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
 
             case ParsedLineEventKind.StreamDestination:
                 _streamIndex++;
+                _lastLoggedMilestone = -1;
                 _capturedOutputPath = ev.Path;
                 if (preset.IsAudioOnly() || ev.IsAudioHint)
                     _currentStreamLabel = _streamIndex > 1 ? "Downloading Audio (2/2)..." : "Downloading Audio...";
@@ -1625,33 +1647,60 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
                 break;
 
             case ParsedLineEventKind.Progress:
-                var clamped = Math.Clamp(ev.Percent, 0, 100);
-                var pctText = clamped >= 100 ? "100%" : $"{clamped:0.0}%";
-                Progress = Progress with
-                {
-                    Fraction = clamped / 100.0,
-                    PercentText = pctText,
-                    SpeedText = ev.Speed ?? Progress.SpeedText,
-                    EtaText = ev.Eta ?? Progress.EtaText,
-                    SizeText = ev.Size ?? Progress.SizeText,
-                    IsIndeterminate = false,
-                    StageText = _currentStreamLabel
-                };
-                if (Logs.Count > 0 && Logs[^1].Level == LogLevel.Progress)
-                    Logs[^1] = LogEntry.Create(LogLevel.Progress, rawLine);
+                var streamFrac = Math.Clamp(ev.Percent, 0, 100) / 100.0;
+                double mappedFrac;
+                if (_activePresetIsAudioOnly || (!_activeExpectsDualStreams && _streamIndex <= 1))
+                    mappedFrac = 0.02 + streamFrac * 0.94;
+                else if (_streamIndex <= 1)
+                    mappedFrac = 0.02 + streamFrac * 0.70;
                 else
+                    mappedFrac = 0.72 + streamFrac * 0.24;
+
+                var overall = Math.Min(0.98, Math.Max(_highestOverallFraction, mappedFrac));
+                var now = DateTimeOffset.UtcNow;
+                var shouldPublish = (now - _lastProgressEmitUtc).TotalMilliseconds >= 90
+                    || overall - _highestOverallFraction >= 0.015
+                    || ev.Percent >= 99.9
+                    || Progress.IsIndeterminate;
+                _highestOverallFraction = overall;
+
+                if (shouldPublish)
+                {
+                    _lastProgressEmitUtc = now;
+                    var pctDisplay = overall * 100.0;
+                    var pctText = pctDisplay >= 99.5 ? "99%" : $"{Math.Max(1, Math.Round(pctDisplay)):0}%";
+                    Progress = Progress with
+                    {
+                        Fraction = overall,
+                        PercentText = pctText,
+                        SpeedText = ev.Speed ?? Progress.SpeedText,
+                        EtaText = ev.Eta ?? Progress.EtaText,
+                        SizeText = ev.Size ?? Progress.SizeText,
+                        IsIndeterminate = false,
+                        StageText = _currentStreamLabel
+                    };
+                }
+
+                var milestone = (int)Math.Floor(ev.Percent / 25.0) * 25;
+                if (milestone >= 25 && milestone <= 100 && milestone > _lastLoggedMilestone)
+                {
+                    _lastLoggedMilestone = milestone;
                     AppendLog(LogLevel.Progress, rawLine);
+                }
                 break;
 
             case ParsedLineEventKind.PostProcess:
                 if (!string.IsNullOrEmpty(ev.Path)) _capturedOutputPath = ev.Path;
-                Progress = Progress with { Fraction = 0.99, PercentText = "99%", SpeedText = "--", EtaText = "00:01", IsIndeterminate = true, StageText = ev.StageLabel ?? "Processing..." };
+                _highestOverallFraction = Math.Max(_highestOverallFraction, 0.97);
+                _lastProgressEmitUtc = DateTimeOffset.UtcNow;
+                Progress = Progress with { Fraction = 0.98, PercentText = "99%", SpeedText = "--", EtaText = "00:01", IsIndeterminate = true, StageText = ev.StageLabel ?? "Processing..." };
                 AppendLog(LogLevel.Info, rawLine);
                 break;
 
             case ParsedLineEventKind.AlreadyDownloaded:
                 _capturedOutputPath = ev.Path;
-                Progress = Progress with { Fraction = 1.0, PercentText = "100%", IsIndeterminate = false, StageText = "Already downloaded" };
+                _highestOverallFraction = 1.0;
+                Progress = Progress with { Fraction = 1.0, PercentText = "100%", SpeedText = "--", EtaText = "00:00", IsIndeterminate = false, StageText = "Already downloaded" };
                 AppendLog(LogLevel.Info, rawLine);
                 break;
 
@@ -1757,7 +1806,7 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
 
     private void AppendLog(LogLevel level, string message)
     {
-        while (Logs.Count >= 500) Logs.RemoveAt(0);
+        while (Logs.Count >= 250) Logs.RemoveAt(0);
         Logs.Add(LogEntry.Create(level, message));
     }
 

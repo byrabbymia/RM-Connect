@@ -104,7 +104,7 @@ struct FolderRoutingSheet: View {
         }
         .padding(16)
         .frame(width: 560)
-        .background(GlassWindowBackdrop(palette: palette))
+        .background(SheetWindowBackdrop(palette: palette))
         .preferredColorScheme(.dark)
     }
 

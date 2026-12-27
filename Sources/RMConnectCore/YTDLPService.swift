@@ -148,6 +148,11 @@ public final class YTDLPService: ObservableObject {
     private var activeDownloadLines: [String] = []
     private var streamIndex: Int = 0
     private var currentStreamLabel: String = "Downloading…"
+    private var highestOverallFraction: Double = 0
+    private var lastProgressUpdateTime: CFAbsoluteTime = 0
+    private var lastLoggedMilestone: Int = -1
+    private var activeDownloadPresetIsAudioOnly: Bool = false
+    private var activeDownloadExpectsDualStreams: Bool = false
     private var requestReferer: String?
     private var requestUserAgent: String?
     private var requestPageTitle: String?
@@ -449,7 +454,7 @@ public final class YTDLPService: ObservableObject {
         }
 
         let fetchKey = "\(normalized)|\(cookieSettings.browser.rawValue)|\(cookieSettings.filePath ?? "")|\(requestReferer ?? "")"
-        if !force && fetchKey == lastFetchedKey && metadata != nil {
+        if !force && fetchKey == lastFetchedKey && (isFetchingInfo || metadata != nil) {
             return
         }
 
@@ -865,6 +870,13 @@ public final class YTDLPService: ObservableObject {
         capturedOutputPath = nil
         activeDownloadLines.removeAll()
         streamIndex = 0
+        highestOverallFraction = 0
+        lastProgressUpdateTime = 0
+        lastLoggedMilestone = -1
+        activeDownloadPresetIsAudioOnly = selectedPreset.isAudioOnly
+        let lowerURL = normalized.lowercased()
+        activeDownloadExpectsDualStreams = !selectedPreset.isAudioOnly &&
+            (lowerURL.contains("youtube.com") || lowerURL.contains("youtu.be") || lowerURL.contains("vimeo.com") || lowerURL.contains("twitch.tv"))
         currentStreamLabel = selectedPreset.isAudioOnly
             ? "Downloading audio → \(route.category.shortTag)…"
             : "Downloading → \(route.category.shortTag)…"
@@ -923,6 +935,9 @@ public final class YTDLPService: ObservableObject {
                         self.capturedOutputPath = nil
                         self.activeDownloadLines.removeAll()
                         self.streamIndex = 0
+                        self.highestOverallFraction = 0
+                        self.lastProgressUpdateTime = 0
+                        self.lastLoggedMilestone = -1
                         self.progress = DownloadProgress(
                             fraction: 0,
                             percentText: "0%",
@@ -1007,7 +1022,10 @@ public final class YTDLPService: ObservableObject {
         let thumbFolder = URL(fileURLWithPath: thumbTargetDir, isDirectory: true)
         let videoURL = URL(fileURLWithPath: videoPath)
         let baseName = videoURL.deletingPathExtension().lastPathComponent
-        let currentThumb = videoURL.deletingLastPathComponent().appendingPathComponent(baseName + ".jpg")
+        let parentDir = videoURL.deletingLastPathComponent()
+        let jpgCandidate = parentDir.appendingPathComponent(baseName + ".jpg")
+        let jpegCandidate = parentDir.appendingPathComponent(baseName + ".jpeg")
+        let currentThumb = FileManager.default.fileExists(atPath: jpgCandidate.path) ? jpgCandidate : jpegCandidate
         guard FileManager.default.fileExists(atPath: currentThumb.path),
               currentThumb.deletingLastPathComponent().standardizedFileURL != thumbFolder.standardizedFileURL else {
             return
@@ -1069,6 +1087,9 @@ public final class YTDLPService: ObservableObject {
             capturedOutputPath = nil
             activeDownloadLines.removeAll()
             streamIndex = 0
+            highestOverallFraction = 0
+            lastProgressUpdateTime = 0
+            lastLoggedMilestone = -1
             progress = DownloadProgress(
                 fraction: 0,
                 percentText: "0%",
@@ -1515,7 +1536,7 @@ public final class YTDLPService: ObservableObject {
     public func updateYtDlpEngine() {
         guard toolPaths.ytDlpAvailable, !isUpdatingYtDlp else { return }
         isUpdatingYtDlp = true
-        let path = toolPaths.ytDlpPath
+        let sourcePath = toolPaths.ytDlpPath
         let env = YTDLPParser.buildEnvironment(additionalBinDirectory: toolPaths.bundledBinDirectory)
 
         Task { [weak self] in
@@ -1524,8 +1545,30 @@ public final class YTDLPService: ObservableObject {
                 self.isUpdatingYtDlp = false
                 self.refreshYtDlpVersion()
             }
+
+            // Never mutate a signed .app bundle binary directly — copy to Application Support/RM Connect/bin first
+            var targetExecutable = sourcePath
+            if sourcePath.contains(".app/Contents/Resources/"),
+               let userBinDir = ToolPaths.userManagedBinDirectory() {
+                let fm = FileManager.default
+                let userYtDlp = URL(fileURLWithPath: userBinDir, isDirectory: true).appendingPathComponent("yt-dlp").path
+                do {
+                    try fm.createDirectory(atPath: userBinDir, withIntermediateDirectories: true)
+                    if !fm.isExecutableFile(atPath: userYtDlp) {
+                        if fm.fileExists(atPath: userYtDlp) {
+                            try fm.removeItem(atPath: userYtDlp)
+                        }
+                        try fm.copyItem(atPath: sourcePath, toPath: userYtDlp)
+                        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: userYtDlp)
+                    }
+                    targetExecutable = userYtDlp
+                } catch {
+                    self.appendLog(level: .warning, message: "Could not prepare user-writable yt-dlp copy: \(error.localizedDescription)")
+                }
+            }
+
             let res = try? await ProcessRunner.runBuffered(
-                executable: path,
+                executable: targetExecutable,
                 arguments: ["-U"],
                 environment: env,
                 handle: ActiveProcessHandle()
@@ -1858,6 +1901,7 @@ public final class YTDLPService: ObservableObject {
             capturedOutputPath = path
         case .streamDestination(let path, let isAudioHint):
             streamIndex += 1
+            lastLoggedMilestone = -1
             capturedOutputPath = path
             if preset.isAudioOnly || isAudioHint {
                 currentStreamLabel = streamIndex > 1 ? "Downloading Audio (2/2)…" : "Downloading Audio…"
@@ -1867,36 +1911,71 @@ public final class YTDLPService: ObservableObject {
             progress.stageText = currentStreamLabel
             appendLog(level: .info, message: rawLine)
         case .progress(let percent, let size, let speed, let eta):
-            let clamped = min(max(percent, 0), 100)
-            progress.fraction = clamped / 100.0
-            progress.percentText = clamped == 100 ? "100%" : String(format: "%.1f%%", clamped)
-            if let speed { progress.speedText = speed }
-            if let eta { progress.etaText = eta }
-            if let size { progress.sizeText = size }
-            progress.isIndeterminate = false
-            progress.stageText = currentStreamLabel
-            if let last = logs.last, last.level == .progress {
-                logs[logs.count - 1] = LogEntry(level: .progress, message: rawLine)
+            let streamFraction = min(max(percent, 0), 100) / 100.0
+            let mappedFraction: Double
+            if activeDownloadPresetIsAudioOnly || (!activeDownloadExpectsDualStreams && streamIndex <= 1) {
+                mappedFraction = 0.02 + streamFraction * 0.94
+            } else if streamIndex <= 1 {
+                mappedFraction = 0.02 + streamFraction * 0.70
             } else {
+                mappedFraction = 0.72 + streamFraction * 0.24
+            }
+
+            let overall = min(0.98, max(highestOverallFraction, mappedFraction))
+            let now = CFAbsoluteTimeGetCurrent()
+            let shouldPublish = now - lastProgressUpdateTime >= 0.09
+                || overall - highestOverallFraction >= 0.015
+                || percent >= 99.9
+                || progress.isIndeterminate
+            highestOverallFraction = overall
+
+            if shouldPublish {
+                lastProgressUpdateTime = now
+                let pctDisplay = overall * 100.0
+                progress = DownloadProgress(
+                    fraction: overall,
+                    percentText: pctDisplay >= 99.5 ? "99%" : String(format: "%.0f%%", max(1, pctDisplay)),
+                    speedText: speed ?? progress.speedText,
+                    etaText: eta ?? progress.etaText,
+                    sizeText: size ?? progress.sizeText,
+                    stageText: currentStreamLabel,
+                    isIndeterminate: false
+                )
+            }
+
+            let milestone = Int((percent / 25.0).rounded(.down)) * 25
+            if milestone >= 25 && milestone <= 100 && milestone > lastLoggedMilestone {
+                lastLoggedMilestone = milestone
                 appendLog(level: .progress, message: rawLine)
             }
         case .postProcess(let stageLabel, let destinationPath):
             if let destinationPath {
                 capturedOutputPath = destinationPath
             }
-            progress.fraction = 0.99
-            progress.percentText = "99%"
-            progress.speedText = "--"
-            progress.etaText = "00:01"
-            progress.isIndeterminate = true
-            progress.stageText = stageLabel
+            highestOverallFraction = max(highestOverallFraction, 0.97)
+            lastProgressUpdateTime = CFAbsoluteTimeGetCurrent()
+            progress = DownloadProgress(
+                fraction: 0.98,
+                percentText: "99%",
+                speedText: "--",
+                etaText: "00:01",
+                sizeText: progress.sizeText,
+                stageText: stageLabel,
+                isIndeterminate: true
+            )
             appendLog(level: .info, message: rawLine)
         case .alreadyDownloaded(let path):
             capturedOutputPath = path
-            progress.fraction = 1.0
-            progress.percentText = "100%"
-            progress.isIndeterminate = false
-            progress.stageText = "Already downloaded"
+            highestOverallFraction = 1.0
+            progress = DownloadProgress(
+                fraction: 1.0,
+                percentText: "100%",
+                speedText: "--",
+                etaText: "00:00",
+                sizeText: progress.sizeText,
+                stageText: "Already downloaded",
+                isIndeterminate: false
+            )
             appendLog(level: .info, message: rawLine)
         case .log(let level, let text):
             appendLog(level: level, message: text)
@@ -1912,8 +1991,8 @@ public final class YTDLPService: ObservableObject {
     }
 
     private func appendLog(level: LogLevel, message: String) {
-        if logs.count >= 500 {
-            logs.removeFirst(logs.count - 450)
+        if logs.count >= 250 {
+            logs.removeFirst(logs.count - 200)
         }
         logs.append(LogEntry(level: level, message: message))
     }

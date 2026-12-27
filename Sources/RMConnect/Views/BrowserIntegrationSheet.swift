@@ -49,7 +49,7 @@ struct BrowserIntegrationSheet: View {
         }
         .padding(16)
         .frame(width: 530)
-        .background(GlassWindowBackdrop(palette: palette))
+        .background(SheetWindowBackdrop(palette: palette))
         .preferredColorScheme(.dark)
     }
 

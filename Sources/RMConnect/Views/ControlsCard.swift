@@ -317,6 +317,13 @@ struct ControlsCard: View {
                             .help("Re-encodes keyframes cleanly at exact trim timestamps (--force-keyframes-at-cuts)")
 
                         Spacer()
+
+                        if service.customization.trimEnabled &&
+                            YTDLPParser.formatTrimSection(start: service.customization.trimStart, end: service.customization.trimEnd) == nil {
+                            Text("Enter mm:ss")
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(palette.warning)
+                        }
                     }
 
                     // Row 2: SponsorBlock & Subtitles

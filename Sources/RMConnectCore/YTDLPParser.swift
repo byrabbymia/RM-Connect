@@ -610,9 +610,18 @@ public enum YTDLPParser {
         return .log(level: .info, text: line)
     }
 
+    private static let progressFullRegex = try? NSRegularExpression(
+        pattern: #"^\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+~?\s*([^\s]+)\s+at\s+([^\s]+)\s+ETA\s+([^\s]+)"#
+    )
+    private static let progressCompleteRegex = try? NSRegularExpression(
+        pattern: #"^\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+~?\s*([^\s]+)\s+in\s+([^\s]+)(?:\s+at\s+([^\s]+))?"#
+    )
+    private static let progressMinimalRegex = try? NSRegularExpression(
+        pattern: #"^\[download\]\s+(\d+(?:\.\d+)?)%"#
+    )
+
     private static func parseProgressLine(_ line: String) -> ParsedLineEvent? {
-        let fullPattern = #"^\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+~?\s*([^\s]+)\s+at\s+([^\s]+)\s+ETA\s+([^\s]+)"#
-        if let match = firstMatch(pattern: fullPattern, in: line), match.count == 5,
+        if let match = firstMatch(regex: progressFullRegex, in: line), match.count == 5,
            let percent = Double(match[1]) {
             return .progress(
                 percent: percent,
@@ -622,8 +631,7 @@ public enum YTDLPParser {
             )
         }
 
-        let completePattern = #"^\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+~?\s*([^\s]+)\s+in\s+([^\s]+)(?:\s+at\s+([^\s]+))?"#
-        if let match = firstMatch(pattern: completePattern, in: line), match.count >= 4,
+        if let match = firstMatch(regex: progressCompleteRegex, in: line), match.count >= 4,
            let percent = Double(match[1]) {
             let speed = match.count >= 5 && !match[4].isEmpty ? match[4] : nil
             return .progress(
@@ -634,8 +642,7 @@ public enum YTDLPParser {
             )
         }
 
-        let minimalPattern = #"^\[download\]\s+(\d+(?:\.\d+)?)%"#
-        if let match = firstMatch(pattern: minimalPattern, in: line), match.count >= 2,
+        if let match = firstMatch(regex: progressMinimalRegex, in: line), match.count >= 2,
            let percent = Double(match[1]) {
             return .progress(percent: percent, size: nil, speed: nil, eta: nil)
         }
@@ -643,8 +650,8 @@ public enum YTDLPParser {
         return nil
     }
 
-    private static func firstMatch(pattern: String, in text: String) -> [String]? {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+    private static func firstMatch(regex: NSRegularExpression?, in text: String) -> [String]? {
+        guard let regex else { return nil }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         guard let result = regex.firstMatch(in: text, range: range) else { return nil }
         return (0..<result.numberOfRanges).map { idx in

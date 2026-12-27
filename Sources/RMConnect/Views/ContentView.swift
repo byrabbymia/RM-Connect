@@ -24,7 +24,7 @@ struct ContentView: View {
 
                 if service.metadata != nil || service.isFetchingInfo || service.fetchErrorMessage != nil {
                     VideoPreviewCard(service: service)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(.opacity)
                 }
 
                 ControlsCard(
@@ -44,10 +44,8 @@ struct ContentView: View {
             .padding(.horizontal, 14)
             .padding(.top, 12)
             .padding(.bottom, 10)
-            .animation(.easeInOut(duration: 0.2), value: service.metadata != nil)
-            .animation(.easeInOut(duration: 0.2), value: service.isFetchingInfo)
-            .animation(.easeInOut(duration: 0.2), value: service.fetchErrorMessage != nil)
-            .animation(.easeInOut(duration: 0.2), value: service.stage)
+            .animation(.easeOut(duration: 0.16), value: service.metadata != nil)
+            .animation(.easeOut(duration: 0.16), value: service.stage.isActive)
         }
         .frame(width: 656)
         .fixedSize(horizontal: false, vertical: true)
