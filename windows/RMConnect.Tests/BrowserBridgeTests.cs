@@ -95,6 +95,9 @@ public sealed class BrowserBridgeTests
             Assert.Equal(
                 "YouTube",
                 QueuedGrabRequest.QuickPlatformName("https://youtu.be/jNQXAC9IVRw"));
+            Assert.Equal(
+                "LinkedIn",
+                QueuedGrabRequest.QuickPlatformName("https://www.linkedin.com/feed/update/urn:li:activity:7151241570371948544/"));
 
             svc.EnqueuePreparedItem(new QueuedGrabRequest(
                 Guid.NewGuid(),
@@ -109,15 +112,27 @@ public sealed class BrowserBridgeTests
                 pageTitle: "Second Reel"));
 
             Assert.Equal(2, svc.DownloadQueue.Count);
-            svc.MoveQueuedItemUp(svc.DownloadQueue[1].Id);
+            svc.HandleQueueBridgeAction(new BridgeQueueActionRequest { Action = "moveUp", Id = svc.DownloadQueue[1].Id.ToString() });
             Assert.Equal("Second Reel", svc.DownloadQueue[0].PageTitle);
 
             var health = svc.CurrentBridgeHealth();
-            Assert.Equal("3.1.0", health.Version);
+            Assert.Equal("3.2.0", health.Version);
             Assert.Equal(2, health.QueueCount);
             Assert.NotNull(health.QueueItems);
             Assert.Equal(2, health.QueueItems!.Count);
             Assert.Equal("https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg", health.QueueItems[1].ThumbnailUrl);
+
+            var batch = svc.HandleBatchBridgeGrab(new BridgeBatchGrabRequest
+            {
+                Urls = new List<string>
+                {
+                    "https://www.linkedin.com/posts/demo-activity-7151241570371948544-abcd",
+                    "https://youtu.be/dQw4w9WgXcQ"
+                },
+                PresetRaw = "hd1080"
+            });
+            Assert.True(batch.Ok);
+            Assert.Equal(2, batch.AddedCount);
 
             var resp = svc.HandleIncomingBrowserGrab(new BrowserGrabRequest
             {
@@ -149,6 +164,34 @@ public sealed class BrowserBridgeTests
     }
 
     [Fact]
+    public void LinkedInFallbackResolverExtracts1080pAndBprGuidStreams()
+    {
+        Assert.True(LinkedInFallbackResolver.IsLinkedInUrl("https://www.linkedin.com/feed/update/urn:li:activity:7151241570371948544/"));
+        Assert.True(LinkedInFallbackResolver.IsLinkedInUrl("https://lnkd.in/test123"));
+        Assert.False(LinkedInFallbackResolver.IsLinkedInUrl("https://www.youtube.com/watch?v=123"));
+
+        const string sampleHtml = """
+        <html><head>
+        <meta property="og:title" content="How We Shipped v3.2 | LinkedIn" />
+        <meta property="og:image" content="https://media.licdn.com/dms/image/v2/sample/thumb.jpg?t=1&amp;e=2" />
+        </head><body>
+        <video data-sources="[{&quot;src&quot;:&quot;https://dms.licdn.com/playlist/vid/v2/abc/mp4-480p-30fp-crf28/0/170000?e=1&amp;t=a&quot;,&quot;type&quot;:&quot;video/mp4&quot;,&quot;data-bitrate&quot;:800000},{&quot;src&quot;:&quot;https://dms.licdn.com/playlist/vid/v2/abc/mp4-1080p-30fp-crf28/0/170000?e=1&amp;t=b&quot;,&quot;type&quot;:&quot;video/mp4&quot;,&quot;data-bitrate&quot;:4500000}]"></video>
+        <code id="bpr-guid-1">{"progressiveStreams":[{"url":"https:\/\/dms.licdn.com\/playlist\/vid\/v2\/abc\/mp4-720p-30fp-crf28\/0\/170000?e=1\u0026t=c"}]}</code>
+        </body></html>
+        """;
+
+        var resolved = LinkedInFallbackResolver.ParseFromHtml(
+            sampleHtml,
+            "https://www.linkedin.com/feed/update/urn:li:activity:7151241570371948544/");
+        Assert.NotNull(resolved);
+        Assert.Equal("How We Shipped v3.2", resolved!.Title);
+        Assert.Contains("mp4-1080p", resolved.BestStreamUrl);
+        Assert.Equal(3, resolved.AllStreamUrls.Count);
+        Assert.True(YTDLPParser.IsDirectStreamOrOpaqueMediaUrl(resolved.BestStreamUrl));
+        Assert.Equal("LinkedIn", YTDLPParser.NormalizePlatformName("LinkedIn"));
+    }
+
+    [Fact]
     public async Task LocalBridgeServerHandlesHealthGrabAndBlocksEvilOrigin()
     {
         using var server = new LocalBridgeServer(
@@ -157,7 +200,7 @@ public sealed class BrowserBridgeTests
             {
                 Ok = true,
                 App = "RM Connect",
-                Version = "3.1.0",
+                Version = "3.2.0",
                 Port = 47921,
                 Stage = "idle",
                 YtDlpAvailable = true,
@@ -187,7 +230,7 @@ public sealed class BrowserBridgeTests
         using var healthResp = await client.SendAsync(healthReq);
         Assert.Equal(HttpStatusCode.OK, healthResp.StatusCode);
         var healthJson = await healthResp.Content.ReadAsStringAsync();
-        Assert.Contains("\"version\":\"3.1.0\"", healthJson);
+        Assert.Contains("\"version\":\"3.2.0\"", healthJson);
         Assert.Equal("chrome-extension://testext123", healthResp.Headers.GetValues("Access-Control-Allow-Origin").First());
 
         using var evilReq = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{port}/health");

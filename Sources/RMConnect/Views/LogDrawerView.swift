@@ -6,6 +6,7 @@ struct LogDrawerView: View {
     @Environment(\.palette) private var palette
     @StateObject private var tabBox = StateBox(0) // 0: History, 1: Engine Logs
     @StateObject private var copiedBox = StateBox(false)
+    @StateObject private var searchTextBox = StateBox("")
 
     var body: some View {
         VStack(spacing: 0) {
@@ -94,57 +95,78 @@ struct LogDrawerView: View {
     }
 
     private var historyListView: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 5) {
-                if service.downloadHistory.isEmpty {
-                    Text("No completed downloads yet.")
-                        .font(.system(size: 11))
+        let q = searchTextBox.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = service.downloadHistory.filter {
+            q.isEmpty || $0.title.lowercased().contains(q) || $0.platform.lowercased().contains(q)
+        }
+        return VStack(spacing: 0) {
+            if !service.downloadHistory.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10.5))
                         .foregroundStyle(palette.textMuted)
-                        .padding(.vertical, 16)
-                        .frame(maxWidth: .infinity)
-                } else {
-                    ForEach(service.downloadHistory.prefix(20)) { item in
-                        HStack(spacing: 8) {
-                            Text(item.presetLabel)
-                                .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                                .foregroundStyle(palette.accentForeground)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(palette.accent))
+                    TextField("Filter saved downloads by title or platform…", text: $searchTextBox.value)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.textPrimary)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(palette.inputFill)
+            }
 
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(item.title)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(palette.textPrimary)
-                                    .lineLimit(1)
-                                Text("\(item.platform) • \(item.routingLabel)")
-                                    .font(.system(size: 9.5, design: .monospaced))
-                                    .foregroundStyle(palette.textMuted)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 5) {
+                    if filtered.isEmpty {
+                        Text(service.downloadHistory.isEmpty ? "No completed downloads yet." : "No history items match \"\(searchTextBox.value)\".")
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.textMuted)
+                            .padding(.vertical, 16)
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        ForEach(filtered.prefix(25)) { item in
+                            HStack(spacing: 8) {
+                                Text(item.presetLabel)
+                                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                                    .foregroundStyle(palette.accentForeground)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(palette.accent))
+
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.title)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(palette.textPrimary)
+                                        .lineLimit(1)
+                                    Text("\(item.platform) • \(item.routingLabel)")
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundStyle(palette.textMuted)
+                                }
+
+                                Spacer()
+
+                                Button {
+                                    service.revealHistoryItem(item)
+                                } label: {
+                                    Label("Reveal", systemImage: "folder")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(palette.textSecondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(RoundedRectangle(cornerRadius: 5).fill(palette.cardElevated))
+                                }
+                                .buttonStyle(.plain)
                             }
-
-                            Spacer()
-
-                            Button {
-                                service.revealHistoryItem(item)
-                            } label: {
-                                Label("Reveal", systemImage: "folder")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(palette.textSecondary)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(RoundedRectangle(cornerRadius: 5).fill(palette.cardElevated))
-                            }
-                            .buttonStyle(.plain)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(palette.inputFill))
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(palette.inputFill))
                     }
                 }
+                .padding(9)
             }
-            .padding(9)
         }
-        .frame(height: 145)
+        .frame(height: 155)
         .background(palette.terminalFill)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }

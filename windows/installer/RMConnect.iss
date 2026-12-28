@@ -1,5 +1,5 @@
 #define MyAppName "RM Connect"
-#define MyAppVersion "3.1.0"
+#define MyAppVersion "3.2.0"
 #define MyAppPublisher "By_Me (@byrabbymia)"
 #define MyAppURL "https://github.com/byrabbymia/RM-Connect"
 #define MyAppExeName "RMConnect.exe"

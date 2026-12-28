@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RM Connect Companion</title>
+  <title>RM Connect</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
@@ -14,135 +14,183 @@
         <div>
           <div class="title-row">
             <span class="title">RM Connect</span>
-            <span class="badge">3.1</span>
+            <span class="badge">3.2</span>
           </div>
-          <div class="subtitle">@byrabbymia • Connect Video</div>
+          <div class="subtitle">@byrabbymia • Liquid Glass Companion</div>
         </div>
       </div>
 
-      <div class="status-pill" id="status-pill">
+      <div class="status-pill" id="status-pill" title="RM Connect Local Menu Bar Bridge (127.0.0.1:47921)">
         <span class="status-dot" id="status-dot"></span>
         <span id="status-text">Checking…</span>
       </div>
     </header>
 
-    <section class="card">
-      <div class="label-row">
-        <span class="section-label">TARGET PAGE OR STREAM URL</span>
-        <span class="platform-pill" id="platform-pill">Web</span>
-      </div>
-      <input
-        id="url-input"
-        class="url-input"
-        type="url"
-        placeholder="https://... (any video site or .m3u8/.mp4)"
-        spellcheck="false"
-      />
-      <div class="tab-title" id="tab-title">Current browser tab</div>
-    </section>
+    <!-- Apple Control Center Segmented Switcher -->
+    <nav class="seg-tabs" role="tablist">
+      <button class="seg-tab active" type="button" data-tab="grab" id="tab-grab">Grab</button>
+      <button class="seg-tab" type="button" data-tab="queue" id="tab-queue">Queue <span class="tab-count" id="tab-queue-count" hidden>0</span></button>
+      <button class="seg-tab" type="button" data-tab="site" id="tab-site">Streams &amp; Site</button>
+    </nav>
 
-    <section class="card site-card" id="site-card">
-      <div class="label-row">
-        <span class="section-label" id="site-heading">SITE INTEGRATION</span>
-        <span class="site-badge" id="site-mode-badge">NATIVE UI</span>
-      </div>
-      <div class="site-desc" id="site-desc">
-        Automatically adapts button placement &amp; styling to match the active website.
-      </div>
-      <div class="site-modes" id="site-modes"></div>
-    </section>
+    <!-- TAB 1: GRAB & LIVE TRANSFER -->
+    <main class="tab-panel" id="panel-grab">
+      <section class="card">
+        <div class="label-row">
+          <span class="section-label">TARGET PAGE OR MEDIA URL</span>
+          <span class="platform-pill" id="platform-pill">Web</span>
+        </div>
+        <div class="url-row">
+          <input
+            id="url-input"
+            class="url-input"
+            type="url"
+            placeholder="https://... (YouTube, LinkedIn, IG, X, TikTok, .m3u8)"
+            spellcheck="false"
+          />
+          <button class="micro-btn" id="btn-clear-url" type="button" title="Clear URL">✕</button>
+        </div>
+        <div class="tab-title" id="tab-title">Current browser tab</div>
+      </section>
 
-    <section class="card" id="streams-card" hidden>
-      <div class="label-row">
-        <span class="section-label" id="streams-heading">SNIFFED MEDIA STREAMS (0)</span>
-        <span class="stream-hint">Pick stream or Auto</span>
-      </div>
-      <div class="streams-list" id="streams-list"></div>
-    </section>
+      <section class="card" id="active-progress-card" hidden>
+        <div class="label-row">
+          <span class="section-label" id="active-stage-label">DOWNLOADING IN MENU BAR</span>
+          <div class="progress-right">
+            <span class="percent-text" id="active-percent">0%</span>
+            <button class="micro-danger-btn" id="btn-cancel-active" type="button" title="Cancel active transfer">Stop</button>
+          </div>
+        </div>
+        <div class="active-title" id="active-title" hidden></div>
+        <div class="progress-track">
+          <div class="progress-fill" id="active-progress-fill"></div>
+        </div>
+      </section>
 
-    <section class="card" id="active-progress-card" hidden>
-      <div class="label-row">
-        <span class="section-label" id="active-stage-label">DOWNLOADING IN MENU BAR</span>
-        <span class="percent-text" id="active-percent">0%</span>
-      </div>
-      <div class="active-title" id="active-title" hidden></div>
-      <div class="progress-track">
-        <div class="progress-fill" id="active-progress-fill"></div>
-      </div>
-    </section>
+      <section class="card">
+        <div class="label-row">
+          <span class="section-label">EXPORT FORMAT &amp; QUALITY</span>
+          <span class="stream-hint">Syncs with Menu Bar</span>
+        </div>
+        <div class="preset-grid" id="preset-grid">
+          <button class="preset-btn" type="button" data-preset="bestMP4">
+            <span class="preset-name">Best MP4</span>
+            <span class="preset-tag">H.264 NLE</span>
+          </button>
+          <button class="preset-btn" type="button" data-preset="hd1080">
+            <span class="preset-name">1080p HD</span>
+            <span class="preset-tag">Full HD</span>
+          </button>
+          <button class="preset-btn" type="button" data-preset="maxQuality">
+            <span class="preset-name">4K / Max</span>
+            <span class="preset-tag">Ultra HD</span>
+          </button>
+          <button class="preset-btn" type="button" data-preset="proResMOV">
+            <span class="preset-name">ProRes 422</span>
+            <span class="preset-tag">.MOV Master</span>
+          </button>
+          <button class="preset-btn" type="button" data-preset="audioWAV">
+            <span class="preset-name">Audio WAV</span>
+            <span class="preset-tag">PCM Lossless</span>
+          </button>
+          <button class="preset-btn" type="button" data-preset="audioFLAC">
+            <span class="preset-name">Audio FLAC</span>
+            <span class="preset-tag">Lossless</span>
+          </button>
+          <button class="preset-btn" type="button" data-preset="audioMP3">
+            <span class="preset-name">Audio MP3</span>
+            <span class="preset-tag">320k V0</span>
+          </button>
+          <button class="preset-btn" type="button" data-preset="audioM4A">
+            <span class="preset-name">Audio M4A</span>
+            <span class="preset-tag">AAC Audio</span>
+          </button>
+        </div>
+      </section>
 
-    <section class="card" id="queue-card" hidden>
-      <div class="label-row">
-        <span class="section-label" id="queue-heading">UP NEXT QUEUE (0)</span>
-        <span class="stream-hint">Auto Sequential</span>
-      </div>
-      <div class="queue-list" id="queue-list"></div>
-    </section>
-
-    <section class="card">
-      <div class="section-label">EXPORT PRESET</div>
-      <div class="preset-grid" id="preset-grid">
-        <button class="preset-btn" data-preset="bestMP4">
-          <span class="preset-name">Best MP4</span>
-          <span class="preset-tag">H.264 Ready</span>
+      <div class="actions">
+        <button class="btn-primary" id="btn-download" type="button">
+          <span id="btn-download-label">Connect Video</span>
         </button>
-        <button class="preset-btn" data-preset="hd1080">
-          <span class="preset-name">1080p HD</span>
-          <span class="preset-tag">Full HD</span>
+        <button class="btn-secondary btn-thumb" id="btn-thumbnail" type="button" title="Save Thumbnail JPG directly">
+          Thumb JPG
         </button>
-        <button class="preset-btn" data-preset="maxQuality">
-          <span class="preset-name">4K / Max</span>
-          <span class="preset-tag">4K / 8K MP4</span>
-        </button>
-        <button class="preset-btn" data-preset="proResMOV">
-          <span class="preset-name">ProRes 422</span>
-          <span class="preset-tag">.MOV Master</span>
-        </button>
-        <button class="preset-btn" data-preset="audioWAV">
-          <span class="preset-name">Audio WAV</span>
-          <span class="preset-tag">PCM Lossless</span>
-        </button>
-        <button class="preset-btn" data-preset="audioFLAC">
-          <span class="preset-name">Audio FLAC</span>
-          <span class="preset-tag">Lossless</span>
-        </button>
-        <button class="preset-btn" data-preset="audioMP3">
-          <span class="preset-name">Audio MP3</span>
-          <span class="preset-tag">MP3 V0</span>
-        </button>
-        <button class="preset-btn" data-preset="audioM4A">
-          <span class="preset-name">Audio M4A</span>
-          <span class="preset-tag">AAC Audio</span>
+        <button class="btn-secondary" id="btn-preview" type="button" title="Load instant preview without downloading yet">
+          Preview
         </button>
       </div>
-    </section>
+    </main>
 
-    <section class="card toggles">
-      <label class="toggle-row">
-        <span>Auto-start silently in Menu Bar</span>
-        <input type="checkbox" id="toggle-autostart" />
-      </label>
-      <label class="toggle-row">
-        <span>Enable Connect buttons on websites</span>
-        <input type="checkbox" id="toggle-floating" />
-      </label>
-      <label class="toggle-row">
-        <span>Sync site cookies &amp; Referer headers</span>
-        <input type="checkbox" id="toggle-cookies" />
-      </label>
-    </section>
+    <!-- TAB 2: SEQUENTIAL QUEUE & BATCH PASTE -->
+    <main class="tab-panel" id="panel-queue" hidden>
+      <section class="card" id="queue-card">
+        <div class="label-row">
+          <span class="section-label" id="queue-heading">UP NEXT QUEUE (0)</span>
+          <div class="queue-hdr-actions">
+            <button class="micro-accent-btn" id="btn-start-next" type="button" hidden>Start Next</button>
+            <button class="micro-btn" id="btn-clear-queue" type="button" hidden>Clear</button>
+          </div>
+        </div>
+        <div class="queue-empty" id="queue-empty">
+          No queued links yet. Click <strong>Connect Video</strong> on multiple reels/posts or paste a list below.
+        </div>
+        <div class="queue-list" id="queue-list"></div>
+      </section>
 
-    <div class="actions">
-      <button class="btn-primary" id="btn-download">
-        <span>Connect Video</span>
-      </button>
-      <button class="btn-secondary btn-thumb" id="btn-thumbnail" title="Download full-resolution Thumbnail JPG directly to your Thumbnails folder">
-        Thumb JPG
-      </button>
-      <button class="btn-secondary" id="btn-preview" title="Send link to RM Connect and preview without starting download">
-        Preview
-      </button>
-    </div>
+      <section class="card">
+        <div class="label-row">
+          <span class="section-label">BATCH QUEUE MULTIPLE LINKS</span>
+          <span class="stream-hint">1 per line</span>
+        </div>
+        <textarea
+          id="batch-input"
+          class="batch-input"
+          placeholder="Paste 5–10 video or LinkedIn URLs here…"
+          rows="3"
+          spellcheck="false"
+        ></textarea>
+        <button class="btn-primary btn-compact" id="btn-batch-queue" type="button">
+          Queue All Valid Links
+        </button>
+      </section>
+    </main>
+
+    <!-- TAB 3: SNIFFED STREAMS & SITE CUSTOMIZATION -->
+    <main class="tab-panel" id="panel-site" hidden>
+      <section class="card" id="streams-card" hidden>
+        <div class="label-row">
+          <span class="section-label" id="streams-heading">DETECTED MEDIA STREAMS (0)</span>
+          <span class="stream-hint">Tap stream to select</span>
+        </div>
+        <div class="streams-list" id="streams-list"></div>
+      </section>
+
+      <section class="card site-card" id="site-card">
+        <div class="label-row">
+          <span class="section-label" id="site-heading">SITE INTEGRATION</span>
+          <span class="site-badge" id="site-mode-badge">NATIVE UI</span>
+        </div>
+        <div class="site-desc" id="site-desc">
+          Automatically adapts Apple Glass button placement for the active website.
+        </div>
+        <div class="site-modes" id="site-modes"></div>
+      </section>
+
+      <section class="card toggles">
+        <label class="toggle-row">
+          <span>Auto-start silently in Menu Bar</span>
+          <input type="checkbox" id="toggle-autostart" />
+        </label>
+        <label class="toggle-row">
+          <span>Show RM Connect pills on web pages</span>
+          <input type="checkbox" id="toggle-floating" />
+        </label>
+        <label class="toggle-row">
+          <span>Sync site cookies &amp; Referer headers</span>
+          <input type="checkbox" id="toggle-cookies" />
+        </label>
+      </section>
+    </main>
 
     <div class="feedback" id="feedback" hidden></div>
   </div>

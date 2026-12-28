@@ -337,53 +337,6 @@
     return keep.size > 0;
   }
 
-  /* ==================== LINKEDIN ==================== */
-  function updateLinkedIn(keep) {
-    const videos = Array.from(document.querySelectorAll("video")).filter((v) =>
-      C.isElementVisible(v, 180, 120)
-    );
-    for (const video of videos) {
-      const post =
-        video.closest(".feed-shared-update-v2") ||
-        video.closest("[data-urn]") ||
-        video.closest("[role='article']");
-      if (!post) continue;
-
-      const bar = post.querySelector(
-        ".feed-shared-social-action-bar, .social-details-social-actions"
-      );
-      if (!bar || !C.isElementVisible(bar, 120, 24)) continue;
-
-      const existing = bar.querySelector(`[${MARKER_ATTR}="linkedin"]`);
-      if (existing) {
-        keep.add(existing);
-        continue;
-      }
-
-      const urn = post.getAttribute("data-urn");
-      const postURL = () => {
-        const permalink = post.querySelector("a[href*='/feed/update/'], a[href*='/posts/']");
-        if (permalink?.getAttribute("href")) return C.toAbsoluteURL(permalink.getAttribute("href"));
-        if (urn) return `https://www.linkedin.com/feed/update/${urn}/`;
-        return window.location.href;
-      };
-
-      const dark = C.isDarkSurface(bar);
-      const { shell } = C.createConnectPill({
-        orientation: "landscape",
-        compact: true,
-        dark,
-        siteKey: "linkedin",
-        videoElResolver: () => video,
-        urlResolver: postURL
-      });
-      shell.setAttribute(MARKER_ATTR, "linkedin");
-      bar.appendChild(shell);
-      keep.add(shell);
-    }
-    return keep.size > 0;
-  }
-
   /* ==================== VIMEO & TWITCH ==================== */
   function updateVimeoOrTwitch(siteKey, keep) {
     const selector =
@@ -432,7 +385,6 @@
     else if (siteKey === "tiktok") handled = updateTikTok(keep);
     else if (siteKey === "threads") handled = updateThreads(keep);
     else if (siteKey === "reddit") handled = updateReddit(keep);
-    else if (siteKey === "linkedin") handled = updateLinkedIn(keep);
     else if (siteKey === "vimeo" || siteKey === "twitch") handled = updateVimeoOrTwitch(siteKey, keep);
 
     cleanupSocial(keep, siteKey);
@@ -440,7 +392,7 @@
   }
 
   window.__RMConnectAdapters = window.__RMConnectAdapters || {};
-  for (const key of ["x", "tiktok", "threads", "reddit", "linkedin", "vimeo", "twitch"]) {
+  for (const key of ["x", "tiktok", "threads", "reddit", "vimeo", "twitch"]) {
     window.__RMConnectAdapters[key] = {
       update: (cfg) => updateForSite(key, cfg),
       cleanup: () => cleanupSocial(new Set(), key)

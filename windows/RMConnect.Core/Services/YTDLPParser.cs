@@ -282,7 +282,11 @@ public static partial class YTDLPParser
 
     public static bool IsDirectStreamOrOpaqueMediaUrl(string rawUrl)
     {
-        if (!Uri.TryCreate(NormalizedUrlString(rawUrl), UriKind.Absolute, out var uri))
+        var trimmed = NormalizedUrlString(rawUrl);
+        if (LinkedInFallbackResolver.IsLinkedInCdnStream(trimmed))
+            return true;
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
             return false;
 
         var path = uri.AbsolutePath ?? string.Empty;
@@ -293,6 +297,23 @@ public static partial class YTDLPParser
 
         return MediaLastPathSegments.Contains(lastSegment);
     }
+
+    public static IReadOnlyList<string> ExtractBatchUrls(string rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText)) return Array.Empty<string>();
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match m in UrlTokenRegex().Matches(rawText))
+        {
+            var candidate = NormalizedUrlString(m.Value.TrimEnd('.', ',', ';', ')', ']', '"', '\''));
+            if (IsValidSupportedUrl(candidate) && seen.Add(candidate))
+                result.Add(candidate);
+        }
+        return result;
+    }
+
+    [GeneratedRegex(@"https?://[^\s""'<>]+", RegexOptions.IgnoreCase)]
+    private static partial Regex UrlTokenRegex();
 
     private static void AppendRequestHeaderArguments(List<string> args, string? referer, string? userAgent)
     {
@@ -434,8 +455,12 @@ public static partial class YTDLPParser
         if (lower.Contains("youtube")) return "YouTube";
         if (lower.Contains("instagram")) return "Instagram";
         if (lower.Contains("facebook") || lower == "fb") return "Facebook";
+        if (lower.Contains("linkedin")) return "LinkedIn";
         if (lower.Contains("twitter") || lower == "x") return "X / Twitter";
         if (lower.Contains("tiktok")) return "TikTok";
+        if (lower.Contains("threads")) return "Threads";
+        if (lower.Contains("reddit")) return "Reddit";
+        if (lower.Contains("twitch")) return "Twitch";
         if (lower.Contains("vimeo")) return "Vimeo";
         return extractor;
     }
@@ -715,7 +740,11 @@ public static partial class YTDLPParser
         return lower.Contains("unsupported url")
             || lower.Contains("no video formats found")
             || lower.Contains("unable to extract")
-            || lower.Contains("requested format is not available");
+            || lower.Contains("requested format is not available")
+            || lower.Contains("http error 999")
+            || lower.Contains("http error 429")
+            || lower.Contains("redirected to the login page")
+            || lower.Contains("request denied");
     }
 
     public static bool IsDrmProtectionError(IEnumerable<string> lines)
@@ -753,6 +782,9 @@ public static partial class YTDLPParser
 
         if (isInstagramAuth)
             return $"Instagram requires logged-in cookies. Use Connect Video Browser Extension on instagram.com (syncs cookies automatically), switch to Firefox, or import cookies.txt.";
+
+        if (lower.Contains("[linkedin]") || lower.Contains("linkedin.com"))
+            return "LinkedIn blocked direct extraction or requires session cookies. Open the post in Chrome/Edge with RM Connect extension to sync licdn.com streams directly.";
 
         if (lower.Contains("confirm you’re not a bot") || lower.Contains("confirm you're not a bot"))
             return "YouTube requested bot verification. Use Connect Video Browser Extension, switch Browser Cookies to Firefox, or import cookies.txt.";

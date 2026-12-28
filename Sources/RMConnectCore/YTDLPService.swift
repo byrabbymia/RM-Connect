@@ -80,6 +80,16 @@ public final class YTDLPService: ObservableObject {
             }
         }
     }
+    @Published public var duplicateGuardEnabled: Bool {
+        didSet {
+            defaults.set(duplicateGuardEnabled, forKey: DefaultsKey.duplicateGuardEnabled)
+        }
+    }
+    @Published public var playSoundOnFinish: Bool {
+        didSet {
+            defaults.set(playSoundOnFinish, forKey: DefaultsKey.playSoundOnFinish)
+        }
+    }
     @Published public var hasUnlockedCreatorGate: Bool {
         didSet {
             defaults.set(hasUnlockedCreatorGate, forKey: DefaultsKey.hasUnlockedCreatorGate)
@@ -113,6 +123,7 @@ public final class YTDLPService: ObservableObject {
     @Published public private(set) var bridgeRequestsCount: Int = 0
     @Published public private(set) var ytDlpVersionText: String?
     @Published public private(set) var isUpdatingYtDlp: Bool = false
+    @Published public private(set) var justCompletedFlash: Bool = false
 
     public var onActivateWindowRequest: (() -> Void)?
     public var onRunModeChanged: ((AppRunMode) -> Void)?
@@ -133,6 +144,8 @@ public final class YTDLPService: ObservableObject {
         static let autoBringToFrontOnGrab = "RMConnect.autoBringToFrontOnGrab"
         static let autoMonitorClipboard = "RMConnect.autoMonitorClipboard"
         static let launchAtLogin = "RMConnect.launchAtLogin"
+        static let duplicateGuardEnabled = "RMConnect.duplicateGuardEnabled"
+        static let playSoundOnFinish = "RMConnect.playSoundOnFinish"
         static let hasUnlockedCreatorGate = "RMConnect.hasUnlockedCreatorGate"
 
         // Legacy fallback keys
@@ -172,6 +185,13 @@ public final class YTDLPService: ObservableObject {
     private var activeDownloadPresetIsAudioOnly: Bool = false
     private var activeDownloadExpectsDualStreams: Bool = false
     private var failedLocalCookieBrowsers: [CookieBrowser: Date] = [:]
+    private var metadataCache: [String: VideoMetadata] = [:]
+    private let thumbnailCache: NSCache<NSURL, NSImage> = {
+        let cache = NSCache<NSURL, NSImage>()
+        cache.countLimit = 48
+        return cache
+    }()
+    private var completionFlashTask: Task<Void, Never>?
     private let manageLoginItem: Bool
     private var requestReferer: String?
     private var requestUserAgent: String?
@@ -273,6 +293,18 @@ public final class YTDLPService: ObservableObject {
             self.launchAtLogin = true
         }
 
+        if defaults.object(forKey: DefaultsKey.duplicateGuardEnabled) != nil {
+            self.duplicateGuardEnabled = defaults.bool(forKey: DefaultsKey.duplicateGuardEnabled)
+        } else {
+            self.duplicateGuardEnabled = false
+        }
+
+        if defaults.object(forKey: DefaultsKey.playSoundOnFinish) != nil {
+            self.playSoundOnFinish = defaults.bool(forKey: DefaultsKey.playSoundOnFinish)
+        } else {
+            self.playSoundOnFinish = true
+        }
+
         if defaults.object(forKey: DefaultsKey.hasUnlockedCreatorGate) != nil {
             self.hasUnlockedCreatorGate = defaults.bool(forKey: DefaultsKey.hasUnlockedCreatorGate)
         } else {
@@ -290,7 +322,10 @@ public final class YTDLPService: ObservableObject {
         }
         if startBrowserBridge {
             self.startBrowserBridge()
-            self.refreshYtDlpVersion()
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))
+                self?.refreshYtDlpVersion()
+            }
         }
         updateClipboardMonitorState()
     }
@@ -365,6 +400,68 @@ public final class YTDLPService: ObservableObject {
 
     public func previewWelcomeGate() {
         isWelcomeGatePresented = true
+    }
+
+    public func matchingHistoryItem(for rawURL: String) -> DownloadHistoryItem? {
+        let normalized = YTDLPParser.normalizedURLString(rawURL)
+        guard !normalized.isEmpty else { return nil }
+        return downloadHistory.first {
+            YTDLPParser.normalizedURLString($0.url).caseInsensitiveCompare(normalized) == .orderedSame
+        }
+    }
+
+    public func copyLastOutputPathToClipboard() {
+        if case .completed(let path) = stage, let path {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(path, forType: .string)
+            appendLog(level: .info, message: "Copied output file path: \(path)")
+        }
+    }
+
+    @discardableResult
+    public func enqueueBatchURLs(_ rawText: String, preset: FormatPreset? = nil, sourceLabel: String = "Batch Import") -> Int {
+        let urls = YTDLPParser.extractBatchURLs(from: rawText)
+        guard !urls.isEmpty else { return 0 }
+
+        var added = 0
+        let targetPreset = preset ?? selectedPreset
+        for url in urls {
+            if duplicateGuardEnabled, matchingHistoryItem(for: url) != nil {
+                appendLog(level: .info, message: "Skipped duplicate (already in history): \(url)")
+                continue
+            }
+            if downloadQueue.contains(where: { $0.url == url }) { continue }
+
+            let item = QueuedGrabRequest(
+                url: url,
+                preset: targetPreset,
+                sourceLabel: sourceLabel,
+                pageTitle: nil,
+                fallbackStreams: []
+            )
+            enqueuePreparedItem(item)
+            added += 1
+        }
+
+        if added > 0 {
+            appendLog(level: .info, message: "Added \(added) link(s) to queue from \(sourceLabel).")
+            if !stage.isActive {
+                processNextQueuedGrabIfNeeded()
+            }
+        }
+        return added
+    }
+
+    @discardableResult
+    public func handleDroppedText(_ rawText: String) -> Bool {
+        let urls = YTDLPParser.extractBatchURLs(from: rawText)
+        guard !urls.isEmpty else { return false }
+        if urls.count == 1 && !stage.isActive {
+            urlInput = urls[0]
+            fetchInfo(force: true)
+            return true
+        }
+        return enqueueBatchURLs(urls.joined(separator: "\n"), sourceLabel: "Drag & Drop") > 0
     }
 
     public func enqueueOrDownloadCurrentURL() {
@@ -555,6 +652,15 @@ public final class YTDLPService: ObservableObject {
             return
         }
 
+        if !force, let cached = metadataCache[normalized] {
+            metadata = cached
+            fetchErrorMessage = nil
+            isFetchingInfo = false
+            lastFetchedKey = fetchKey
+            loadThumbnail(from: cached.thumbnailURL)
+            return
+        }
+
         autoFetchTask?.cancel()
         activeFetchHandle?.cancel()
         activeFetchTask?.cancel()
@@ -597,15 +703,16 @@ public final class YTDLPService: ObservableObject {
                     return
                 }
 
-                if outcome.exitCode != 0 && YTDLPParser.isExtractorFallbackEligibleError(outcome.stderrLines) {
-                    for streamURL in fallbackStreams.prefix(2) where streamURL != normalized {
+                if outcome.exitCode != 0 &&
+                    (YTDLPParser.isExtractorFallbackEligibleError(outcome.stderrLines) || LinkedInFallbackResolver.isLinkedInURL(normalized)) {
+                    for streamURL in fallbackStreams.prefix(3) where streamURL != normalized {
                         self.appendLog(level: .info, message: "Trying sniffed stream for preview: \(streamURL)")
                         let fallbackOutcome = try await self.runFetchPassWithCookieFallback(
                             targetURL: streamURL,
                             requestedBrowser: requestedBrowser,
                             requestedBrowserLabel: requestedBrowserLabel,
                             cookiesFilePath: requestedCookiesFile,
-                            referer: referer ?? normalized,
+                            referer: referer ?? (LinkedInFallbackResolver.isLinkedInURL(normalized) ? "https://www.linkedin.com/" : normalized),
                             userAgent: userAgent,
                             ytDlpPath: ytDlpPath,
                             ffmpegLocation: ffmpegLocation,
@@ -619,15 +726,40 @@ public final class YTDLPService: ObservableObject {
                         if outcome.exitCode == 0 {
                             self.isApplyingExtensionState = true
                             self.urlInput = streamURL
-                            self.requestReferer = referer ?? normalized
+                            self.requestReferer = referer ?? (LinkedInFallbackResolver.isLinkedInURL(normalized) ? "https://www.linkedin.com/" : normalized)
                             self.isApplyingExtensionState = false
                             break
                         }
                     }
                 }
 
+                if outcome.exitCode != 0 && LinkedInFallbackResolver.isLinkedInURL(normalized) {
+                    self.appendLog(level: .info, message: "Resolving LinkedIn media stream via native fallback…")
+                    if let liResolved = await LinkedInFallbackResolver.resolve(
+                        urlString: normalized,
+                        cookiesFilePath: requestedCookiesFile,
+                        referer: referer ?? normalized,
+                        userAgent: userAgent
+                    ) {
+                        let meta = LinkedInFallbackResolver.syntheticMetadata(from: liResolved)
+                        self.metadataCache[normalized] = meta
+                        self.metadata = meta
+                        self.fetchErrorMessage = nil
+                        self.isFetchingInfo = false
+                        self.requestPageTitle = liResolved.title
+                        self.requestReferer = "https://www.linkedin.com/"
+                        for stream in liResolved.allStreamURLs.reversed() where !self.requestFallbackStreams.contains(stream) {
+                            self.requestFallbackStreams.insert(stream, at: 0)
+                        }
+                        self.appendLog(level: .info, message: "LinkedIn stream ready: \(meta.title) (\(liResolved.allStreamURLs.count) stream(s))")
+                        self.loadThumbnail(from: meta.thumbnailURL)
+                        return
+                    }
+                }
+
                 if outcome.exitCode == 0 {
                     let parsed = try YTDLPParser.parseMetadata(from: outcome.stdoutData)
+                    self.metadataCache[normalized] = parsed
                     self.metadata = parsed
                     self.fetchErrorMessage = nil
                     self.isFetchingInfo = false
@@ -906,6 +1038,23 @@ public final class YTDLPService: ObservableObject {
                 }
 
                 guard result.exitCode == 0 else {
+                    if LinkedInFallbackResolver.isLinkedInURL(targetURL),
+                       let liResolved = await LinkedInFallbackResolver.resolve(
+                           urlString: targetURL,
+                           cookiesFilePath: activeCookieFile,
+                           referer: referer ?? targetURL,
+                           userAgent: userAgent
+                       ),
+                       let liThumb = liResolved.thumbnailURL {
+                        await self.saveThumbnailAsset(
+                            from: liThumb,
+                            title: pageTitle ?? liResolved.title,
+                            fallbackID: liResolved.id,
+                            targetDir: targetDir,
+                            revealAfterSave: self.autoBringToFrontOnGrab
+                        )
+                        return
+                    }
                     self.thumbnailStatusMessage = "Thumbnail fetch failed"
                     return
                 }
@@ -995,7 +1144,8 @@ public final class YTDLPService: ObservableObject {
         let requestedCookiesFile = cookieSettings.filePath
         let preset = selectedPreset
         let activeCustomization = customization
-        let referer = requestReferer
+        let isLinkedInTarget = LinkedInFallbackResolver.isLinkedInURL(normalized) || LinkedInFallbackResolver.isLinkedInCDNStream(normalized)
+        let referer = requestReferer ?? (isLinkedInTarget ? "https://www.linkedin.com/" : nil)
         let userAgent = requestUserAgent
         let pageTitle = requestPageTitle
         let fallbackStreams = requestFallbackStreams
@@ -1003,33 +1153,92 @@ public final class YTDLPService: ObservableObject {
         let ffmpegLocation = toolPaths.ffmpegDirectoryPath
         let env = YTDLPParser.buildEnvironment(additionalBinDirectory: toolPaths.bundledBinDirectory)
         let titleSnapshot = metadata?.title ?? requestPageTitle ?? normalized
-        let platformSnapshot = metadata?.platform ?? "Web"
+        let platformSnapshot = metadata?.platform ?? (isLinkedInTarget ? "LinkedIn" : "Web")
         let routeLabel = route.category.shortTag
 
         activeDownloadTask = Task { [weak self] in
             guard let self else { return }
 
             do {
-                var result = try await self.runDownloadWithCookieFallback(
-                    targetURL: normalized,
-                    preset: preset,
-                    requestedBrowser: requestedBrowser,
-                    requestedBrowserLabel: requestedBrowserLabel,
-                    cookiesFilePath: requestedCookiesFile,
-                    outputDir: outputDir,
-                    referer: referer,
-                    userAgent: userAgent,
-                    pageTitleOverride: pageTitle,
-                    customization: activeCustomization,
-                    ytDlpPath: ytDlpPath,
-                    ffmpegLocation: ffmpegLocation,
-                    environment: env
-                )
+                var effectiveStreams = fallbackStreams
+                var resolvedTitleOverride = pageTitle
+                let lowerNorm = normalized.lowercased()
+                let isNonPermalinkLinkedInFeed = LinkedInFallbackResolver.isLinkedInURL(normalized) &&
+                    !lowerNorm.contains("/posts/") &&
+                    !lowerNorm.contains("/learning/") &&
+                    !lowerNorm.contains("urn:li:activity:")
+
+                var result: (exitCode: Int32, usedDirectFallback: Bool, cancelled: Bool)
+                if isNonPermalinkLinkedInFeed,
+                   let directLinkedInStream = effectiveStreams.first(where: { LinkedInFallbackResolver.isLinkedInCDNStream($0) }) {
+                    self.appendLog(level: .info, message: "Using captured direct LinkedIn CDN stream: \(directLinkedInStream)")
+                    result = try await self.runDownloadWithCookieFallback(
+                        targetURL: directLinkedInStream,
+                        preset: preset,
+                        requestedBrowser: requestedBrowser,
+                        requestedBrowserLabel: requestedBrowserLabel,
+                        cookiesFilePath: requestedCookiesFile,
+                        outputDir: outputDir,
+                        referer: "https://www.linkedin.com/",
+                        userAgent: userAgent,
+                        pageTitleOverride: resolvedTitleOverride,
+                        customization: activeCustomization,
+                        ytDlpPath: ytDlpPath,
+                        ffmpegLocation: ffmpegLocation,
+                        environment: env
+                    )
+                } else {
+                    result = try await self.runDownloadWithCookieFallback(
+                        targetURL: normalized,
+                        preset: preset,
+                        requestedBrowser: requestedBrowser,
+                        requestedBrowserLabel: requestedBrowserLabel,
+                        cookiesFilePath: requestedCookiesFile,
+                        outputDir: outputDir,
+                        referer: referer,
+                        userAgent: userAgent,
+                        pageTitleOverride: resolvedTitleOverride,
+                        customization: activeCustomization,
+                        ytDlpPath: ytDlpPath,
+                        ffmpegLocation: ffmpegLocation,
+                        environment: env
+                    )
+                }
                 if result.cancelled { return }
 
-                if result.exitCode != 0 && YTDLPParser.isExtractorFallbackEligibleError(self.activeDownloadLines) {
-                    for streamURL in fallbackStreams.prefix(2) where streamURL != normalized {
-                        self.appendLog(level: .info, message: "Switching to sniffed stream: \(streamURL)")
+                if result.exitCode != 0 && LinkedInFallbackResolver.isLinkedInURL(normalized) {
+                    self.appendLog(level: .info, message: "Resolving direct LinkedIn media stream…")
+                    self.progress = DownloadProgress(
+                        fraction: 0.05,
+                        percentText: "5%",
+                        speedText: "--",
+                        etaText: "--",
+                        sizeText: "",
+                        stageText: "Resolving LinkedIn stream…",
+                        isIndeterminate: true
+                    )
+                    if let liResolved = await LinkedInFallbackResolver.resolve(
+                        urlString: normalized,
+                        cookiesFilePath: requestedCookiesFile,
+                        referer: referer ?? normalized,
+                        userAgent: userAgent
+                    ) {
+                        for stream in liResolved.allStreamURLs.reversed() where !effectiveStreams.contains(stream) {
+                            effectiveStreams.insert(stream, at: 0)
+                        }
+                        resolvedTitleOverride = resolvedTitleOverride ?? liResolved.title
+                        if self.metadata == nil {
+                            let synMeta = LinkedInFallbackResolver.syntheticMetadata(from: liResolved)
+                            self.metadata = synMeta
+                            self.loadThumbnail(from: synMeta.thumbnailURL)
+                        }
+                    }
+                }
+
+                if result.exitCode != 0 &&
+                    (YTDLPParser.isExtractorFallbackEligibleError(self.activeDownloadLines) || LinkedInFallbackResolver.isLinkedInURL(normalized)) {
+                    for streamURL in effectiveStreams.prefix(3) where streamURL != normalized {
+                        self.appendLog(level: .info, message: "Switching to direct stream: \(streamURL)")
                         self.capturedOutputPath = nil
                         self.activeDownloadLines.removeAll()
                         self.streamIndex = 0
@@ -1042,7 +1251,7 @@ public final class YTDLPService: ObservableObject {
                             speedText: "--",
                             etaText: "--",
                             sizeText: "",
-                            stageText: "Downloading sniffed stream…",
+                            stageText: "Downloading direct stream…",
                             isIndeterminate: true
                         )
 
@@ -1053,9 +1262,9 @@ public final class YTDLPService: ObservableObject {
                             requestedBrowserLabel: requestedBrowserLabel,
                             cookiesFilePath: requestedCookiesFile,
                             outputDir: outputDir,
-                            referer: referer ?? normalized,
+                            referer: LinkedInFallbackResolver.isLinkedInURL(normalized) ? "https://www.linkedin.com/" : (referer ?? normalized),
                             userAgent: userAgent,
-                            pageTitleOverride: pageTitle,
+                            pageTitleOverride: resolvedTitleOverride,
                             customization: activeCustomization,
                             ytDlpPath: ytDlpPath,
                             ffmpegLocation: ffmpegLocation,
@@ -1078,13 +1287,14 @@ public final class YTDLPService: ObservableObject {
                     self.progress.stageText = "Saved to \(routeLabel)"
                     self.stage = .completed(outputPath: finalPath)
                     self.recordHistoryItem(
-                        title: titleSnapshot,
+                        title: self.metadata?.title ?? resolvedTitleOverride ?? titleSnapshot,
                         url: normalized,
                         outputPath: finalPath,
                         presetLabel: preset.shortLabel,
-                        platform: platformSnapshot,
+                        platform: self.metadata?.platform ?? platformSnapshot,
                         routingLabel: routeLabel
                     )
+                    self.triggerCompletionFeedback()
                     if let finalPath {
                         self.appendLog(level: .info, message: "Saved to \(routeLabel): \(finalPath)")
                     }
@@ -1402,6 +1612,22 @@ public final class YTDLPService: ObservableObject {
                     }
                     return self.handleIncomingBrowserGrab(request)
                 }
+            },
+            queueActionHandler: { [weak self] req in
+                await MainActor.run {
+                    guard let self else {
+                        return BridgeHealthResponse(ok: false, port: Int(port), stage: "unavailable", percent: 0, activeURL: nil, queueCount: 0, ytDlpAvailable: false, ffmpegAvailable: false)
+                    }
+                    return self.handleQueueBridgeAction(req)
+                }
+            },
+            batchGrabHandler: { [weak self] req in
+                await MainActor.run {
+                    guard let self else {
+                        return BridgeBatchGrabResponse(ok: false, addedCount: 0, queueCount: 0, message: "Service unavailable")
+                    }
+                    return self.handleBatchBridgeGrab(req)
+                }
             }
         )
         bridgeServer = server
@@ -1450,7 +1676,7 @@ public final class YTDLPService: ObservableObject {
         return BridgeHealthResponse(
             ok: true,
             app: "RM Connect",
-            version: "3.1.0",
+            version: "3.2.0",
             port: Int(bridgePort),
             stage: stageString,
             percent: progress.fraction * 100.0,
@@ -1463,6 +1689,40 @@ public final class YTDLPService: ObservableObject {
             queueItems: items,
             ytDlpAvailable: toolPaths.ytDlpAvailable,
             ffmpegAvailable: toolPaths.ffmpegAvailable
+        )
+    }
+
+    public func handleQueueBridgeAction(_ req: BridgeQueueActionRequest) -> BridgeHealthResponse {
+        switch req.action.lowercased() {
+        case "moveup":
+            if let idStr = req.id, let uuid = UUID(uuidString: idStr) {
+                moveQueuedItemUp(id: uuid)
+            }
+        case "remove":
+            if let idStr = req.id, let uuid = UUID(uuidString: idStr) {
+                removeQueuedItem(id: uuid)
+            }
+        case "clear":
+            clearQueue()
+        case "startnext":
+            startNextQueuedItemNow()
+        case "cancelactive":
+            cancelDownload()
+        default:
+            break
+        }
+        return currentBridgeHealth()
+    }
+
+    public func handleBatchBridgeGrab(_ req: BridgeBatchGrabRequest) -> BridgeBatchGrabResponse {
+        let joined = req.urls.joined(separator: "\n")
+        let source = req.browserName ?? req.source ?? "Chrome Batch"
+        let added = enqueueBatchURLs(joined, preset: req.preset ?? selectedPreset, sourceLabel: source)
+        return BridgeBatchGrabResponse(
+            ok: true,
+            addedCount: added,
+            queueCount: downloadQueue.count,
+            message: added > 0 ? "Added \(added) link(s) to Up Next Queue." : "No new valid links found."
         )
     }
 
@@ -2211,10 +2471,28 @@ public final class YTDLPService: ObservableObject {
         logs.append(LogEntry(level: level, message: message))
     }
 
+    private func triggerCompletionFeedback() {
+        justCompletedFlash = true
+        completionFlashTask?.cancel()
+        completionFlashTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3.0))
+            guard !Task.isCancelled else { return }
+            self?.justCompletedFlash = false
+        }
+        if manageLoginItem && playSoundOnFinish {
+            NSSound(named: NSSound.Name("Glass"))?.play()
+        }
+    }
+
     private func loadThumbnail(from url: URL?) {
         thumbnailTask?.cancel()
         thumbnailImage = nil
         guard let url else { return }
+
+        if let cached = thumbnailCache.object(forKey: url as NSURL) {
+            thumbnailImage = cached
+            return
+        }
 
         thumbnailTask = Task { [weak self] in
             var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 15)
@@ -2229,6 +2507,7 @@ public final class YTDLPService: ObservableObject {
                     return
                 }
                 if let image = NSImage(data: data) {
+                    self?.thumbnailCache.setObject(image, forKey: url as NSURL)
                     self?.thumbnailImage = image
                 }
             } catch {

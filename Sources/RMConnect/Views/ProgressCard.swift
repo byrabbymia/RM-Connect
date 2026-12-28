@@ -124,6 +124,20 @@ struct ProgressCard: View {
 
             Spacer()
 
+            Button {
+                service.copyLastOutputPathToClipboard()
+            } label: {
+                Text("Copy Path")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(palette.inputFill))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help("Copy downloaded file path to clipboard")
+
             OpenFolderButton {
                 service.openOutputFolder()
             }

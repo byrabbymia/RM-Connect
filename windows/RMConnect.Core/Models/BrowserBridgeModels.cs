@@ -253,7 +253,10 @@ public sealed class QueuedGrabRequest : INotifyPropertyChanged
         if (host.Contains("instagram.com")) return "Instagram";
         if (host.Contains("tiktok.com")) return "TikTok";
         if (host.Contains("facebook.com") || host.Contains("fb.watch")) return "Facebook";
+        if (host.Contains("linkedin.com") || host.Contains("lnkd.in") || host.Contains("licdn.com")) return "LinkedIn";
         if (host == "x.com" || host.EndsWith(".x.com") || host.Contains("twitter.com")) return "X";
+        if (host.Contains("threads.net") || host.Contains("threads.com")) return "Threads";
+        if (host.Contains("reddit.com")) return "Reddit";
         if (host.Contains("vimeo.com")) return "Vimeo";
         if (host.Contains("twitch.tv")) return "Twitch";
         if (uri.AbsolutePath.Contains(".m3u8", StringComparison.OrdinalIgnoreCase)) return "HLS Stream";
@@ -314,7 +317,7 @@ public sealed class BridgeHealthResponse
     public string App { get; set; } = "RM Connect";
 
     [JsonPropertyName("version")]
-    public string Version { get; set; } = "3.1.0";
+    public string Version { get; set; } = "3.2.0";
 
     [JsonPropertyName("port")]
     public int Port { get; set; }
@@ -381,6 +384,48 @@ public sealed class BridgeGrabResponse
 
     [JsonPropertyName("cookiesSynced")]
     public int CookiesSynced { get; set; }
+
+    [JsonPropertyName("message")]
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed class BridgeQueueActionRequest
+{
+    [JsonPropertyName("action")]
+    public string Action { get; set; } = string.Empty;
+
+    [JsonPropertyName("id")]
+    public string? Id { get; set; }
+}
+
+public sealed class BridgeBatchGrabRequest
+{
+    [JsonPropertyName("urls")]
+    public List<string> Urls { get; set; } = new();
+
+    [JsonPropertyName("preset")]
+    public string? PresetRaw { get; set; }
+
+    [JsonIgnore]
+    public FormatPreset? Preset => FormatPresetExtensions.FromWireValue(PresetRaw);
+
+    [JsonPropertyName("source")]
+    public string? Source { get; set; }
+
+    [JsonPropertyName("browserName")]
+    public string? BrowserName { get; set; }
+}
+
+public sealed class BridgeBatchGrabResponse
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("addedCount")]
+    public int AddedCount { get; set; }
+
+    [JsonPropertyName("queueCount")]
+    public int QueueCount { get; set; }
 
     [JsonPropertyName("message")]
     public string Message { get; set; } = string.Empty;

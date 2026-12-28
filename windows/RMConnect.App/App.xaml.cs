@@ -101,12 +101,12 @@ public partial class App : System.Windows.Application
         }
         else if (_service.IsBridgeListening)
         {
-            tip = $"RM Connect v3.1 — Bridge 127.0.0.1:{_service.BridgePort}";
+            tip = $"RM Connect v3.2 — Bridge 127.0.0.1:{_service.BridgePort}";
             menuStatus = $"RM Connect Bridge: 127.0.0.1:{_service.BridgePort}";
         }
         else
         {
-            tip = "RM Connect v3.1 — Bridge Offline";
+            tip = "RM Connect v3.2 — Bridge Offline";
             menuStatus = "Bridge Offline";
         }
 

@@ -34,7 +34,14 @@
 
 ---
 
-## What's New in `v3.1.0`
+## What's New in `v3.2.0` — Flagship Apple Liquid Glass Commercial Release
+
+- **LinkedIn Video Fix (1080p / 720p Direct Extraction + Auth Cookie Sync):** Fixed LinkedIn feed posts, `/posts/` permalinks, and Activity URN downloads across both the extension and desktop app (`sites/linkedin.js` + `LinkedInFallbackResolver` parsing `data-sources`, `bpr-guid` JSON, and direct `dms.licdn.com` 1080p/720p MP4 & HLS streams + `.linkedin.com` / `.licdn.com` cookies).
+- **100% Full App Inside the macOS Menu Bar Icon:** Redesigned Menu Bar popover with **5 Apple Control Center Tabs (`Grab` • `Queue` • `Folders` • `Pro` • `History`)** — paste single or **5–20 batch links**, pick presets, configure Smart Quality Folders, adjust Frame Trimmer / SponsorBlock / Subtitles / Streams, search download history, or switch themes without ever opening a desktop window.
+- **3-Tab Apple Liquid Glass Extension Companion (`v3.2.0`):** Redesigned browser popup (**`Grab` • `Queue` • `Streams & Site`**) with live queue reordering/removal (`↑` / `✕`), batch multi-link paste, inline sniffed streams, and zero-overhead debounced content scripts (no background mousemove wakeups on YT/IG/FB/LI/X).
+- **Pro Creator Workflow Upgrades:** Drag-and-drop URLs / link lists / `cookies.txt` onto window or Menu Bar, in-memory metadata & thumbnail cache, searchable download history, `Copy Path` button on completion, Duplicate Guard toggle, subtle completion chime, plus first-launch animated **@byrabbymia Follow-for-Unlock** experience.
+
+## Previous `v3.1.0` Highlights
 
 - **Always-On Background Mode & Auto-Start at Boot (macOS + Windows):** Lightweight background agent starts automatically & silently (`--background`) whenever your Mac or Windows PC turns on, keeping the Chrome/Edge/Brave bridge (`127.0.0.1:47921`), live Menu Bar / System Tray progress, and per-quality smart folders always ready.
 - **Sequential Multi-Download Queue with Visual Thumbnails:** Queue 5–10+ reels or videos back-to-back from the Desktop app, Menu Bar, or Chrome Extension even while another video is actively downloading. Track an ordered **Up Next Queue** list showing **video thumbnails**, titles, platforms, quality presets, and reorder (`↑`) / remove (`✕`) controls.
@@ -68,7 +75,7 @@
 
 ---
 
-## Browser Extension (`RM Connect v3.1.0`)
+## Browser Extension (`RM Connect v3.2.0`)
 
 1. Open **RM Connect** → click **`Connect`** (`⌘⇧B` on macOS, `Ctrl+Shift+B` on Windows) → **Reveal Extension Folder** *(or unzip **`RMConnect-BrowserExtension.zip`** from Releases)*.
 2. Open `chrome://extensions` *(or `edge://extensions` / `brave://extensions` / `arc://extensions`)* and turn **Developer mode** ON.

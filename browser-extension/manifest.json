@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "RM Connect — Video & Thumbnail Companion",
-  "version": "3.1.0",
-  "description": "Apple transparent-border glass companion by @byrabbymia — 1-click Video, 4K/1080p/Audio Quality Picker & direct Thumbnail JPG grab without overlapping the player.",
+  "version": "3.2.0",
+  "description": "Apple Liquid Glass companion by @byrabbymia — 1-click Video, LinkedIn HD, 4K/1080p/ProRes/Audio, Queue Manager & direct Thumbnail JPG grab.",
   "permissions": [
     "activeTab",
     "contextMenus",
@@ -42,6 +42,7 @@
         "sites/youtube.js",
         "sites/facebook.js",
         "sites/instagram.js",
+        "sites/linkedin.js",
         "sites/social.js",
         "sites/generic.js",
         "content.js"

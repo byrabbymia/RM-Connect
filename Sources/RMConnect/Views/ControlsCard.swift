@@ -413,6 +413,20 @@ struct ControlsCard: View {
                         }
 
                         Spacer()
+                    }
+
+                    HStack(spacing: 12) {
+                        Toggle("Skip Duplicates (Batch/Ext)", isOn: $service.duplicateGuardEnabled)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(palette.textSecondary)
+
+                        Toggle("Completion Sound", isOn: $service.playSoundOnFinish)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(palette.textSecondary)
+
+                        Spacer()
 
                         Button {
                             service.updateYtDlpEngine()

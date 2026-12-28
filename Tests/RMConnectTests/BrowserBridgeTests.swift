@@ -111,7 +111,7 @@ struct BrowserBridgeTests {
         let decodedHealth = try JSONDecoder().decode(BridgeHealthResponse.self, from: healthData)
         #expect(decodedHealth.ok)
         #expect(decodedHealth.app == "RM Connect")
-        #expect(decodedHealth.version == "3.1.0")
+        #expect(decodedHealth.version == "3.2.0")
 
         let grabURL = try #require(URL(string: "http://127.0.0.1:\(port)/grab"))
         var extReq = URLRequest(url: grabURL)
@@ -236,7 +236,7 @@ struct BrowserBridgeTests {
         #expect(service.launchAtLogin == true)
         #expect(service.customization.concurrentFragments == 8)
         #expect(service.hasUnlockedCreatorGate == false)
-        #expect(service.currentBridgeHealth().version == "3.1.0")
+        #expect(service.currentBridgeHealth().version == "3.2.0")
 
         service.completeCreatorUnlock()
         #expect(service.hasUnlockedCreatorGate == true)
@@ -245,6 +245,7 @@ struct BrowserBridgeTests {
         let ytThumb = QueuedGrabRequest.quickThumbnailURL(for: "https://youtu.be/dQw4w9WgXcQ")
         #expect(ytThumb == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
         #expect(QueuedGrabRequest.quickPlatformName(for: "https://www.instagram.com/reel/abc/") == "Instagram")
+        #expect(QueuedGrabRequest.quickPlatformName(for: "https://www.linkedin.com/feed/update/urn:li:activity:7151241570371948544/") == "LinkedIn")
 
         let item1 = QueuedGrabRequest(
             url: "https://www.youtube.com/watch?v=jNQXAC9IVRw",
@@ -263,10 +264,50 @@ struct BrowserBridgeTests {
         service.enqueuePreparedItem(item1)
         service.enqueuePreparedItem(item2)
         #expect(service.downloadQueue.count == 2)
-        service.moveQueuedItemUp(id: item2.id)
+        _ = service.handleQueueBridgeAction(BridgeQueueActionRequest(action: "moveUp", id: item2.id.uuidString))
         #expect(service.downloadQueue.first?.id == item2.id)
         #expect(service.currentBridgeHealth().queueItems?.count == 2)
         #expect(service.currentBridgeHealth().queueItems?.last?.thumbnailURL == "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg")
+
+        let batchResp = service.handleBatchBridgeGrab(BridgeBatchGrabRequest(
+            urls: [
+                "https://www.linkedin.com/posts/demo-activity-7151241570371948544-abcd",
+                "https://youtu.be/dQw4w9WgXcQ"
+            ],
+            preset: .hd1080
+        ))
+        #expect(batchResp.ok)
+        #expect(batchResp.addedCount == 2)
+        #expect(service.downloadQueue.count >= 3)
+    }
+
+    @Test("LinkedInFallbackResolver extracts 1080p/720p licdn.com streams from data-sources & bpr-guid HTML")
+    func linkedInResolverExtraction() {
+        #expect(LinkedInFallbackResolver.isLinkedInURL("https://www.linkedin.com/feed/update/urn:li:activity:7151241570371948544/"))
+        #expect(LinkedInFallbackResolver.isLinkedInURL("https://lnkd.in/eXYZ123"))
+        #expect(!LinkedInFallbackResolver.isLinkedInURL("https://www.youtube.com/watch?v=123"))
+
+        let sampleHTML = """
+        <html><head>
+        <meta property="og:title" content="How We Shipped v3.2 | LinkedIn" />
+        <meta property="og:image" content="https://media.licdn.com/dms/image/v2/sample/thumb.jpg?t=1&amp;e=2" />
+        </head><body>
+        <video data-sources="[{&quot;src&quot;:&quot;https://dms.licdn.com/playlist/vid/v2/abc/mp4-480p-30fp-crf28/0/170000?e=1&amp;t=a&quot;,&quot;type&quot;:&quot;video/mp4&quot;,&quot;data-bitrate&quot;:800000},{&quot;src&quot;:&quot;https://dms.licdn.com/playlist/vid/v2/abc/mp4-1080p-30fp-crf28/0/170000?e=1&amp;t=b&quot;,&quot;type&quot;:&quot;video/mp4&quot;,&quot;data-bitrate&quot;:4500000}]"></video>
+        <code id="bpr-guid-1">{"progressiveStreams":[{"url":"https:\\/\\/dms.licdn.com\\/playlist\\/vid\\/v2\\/abc\\/mp4-720p-30fp-crf28\\/0\\/170000?e=1\\u0026t=c"}]}</code>
+        </body></html>
+        """
+
+        let resolved = LinkedInFallbackResolver.parseFromHTML(
+            sampleHTML,
+            sourceURL: "https://www.linkedin.com/feed/update/urn:li:activity:7151241570371948544/"
+        )
+        #expect(resolved != nil)
+        #expect(resolved?.title == "How We Shipped v3.2")
+        #expect(resolved?.bestStreamURL.contains("mp4-1080p") == true)
+        #expect(resolved?.allStreamURLs.count == 3)
+        #expect(resolved?.thumbnailURL?.absoluteString.contains("media.licdn.com") == true)
+        #expect(YTDLPParser.isDirectStreamOrOpaqueMediaURL(resolved?.bestStreamURL ?? "") == true)
+        #expect(YTDLPParser.normalizePlatformName("LinkedIn") == "LinkedIn")
     }
 }
 

@@ -39,6 +39,8 @@ public final class LocalBridgeServer: @unchecked Sendable {
     private let requestedPort: UInt16
     private let healthProvider: @Sendable () async -> BridgeHealthResponse
     private let grabHandler: @Sendable (BrowserGrabRequest) async -> BridgeGrabResponse
+    private let queueActionHandler: (@Sendable (BridgeQueueActionRequest) async -> BridgeHealthResponse)?
+    private let batchGrabHandler: (@Sendable (BridgeBatchGrabRequest) async -> BridgeBatchGrabResponse)?
     private let queue = DispatchQueue(label: "ai.byrabbymia.RMConnect.LocalBridgeServer")
 
     private let lock = NSLock()
@@ -49,11 +51,15 @@ public final class LocalBridgeServer: @unchecked Sendable {
     public init(
         port: UInt16 = LocalBridgeServer.defaultPort,
         healthProvider: @escaping @Sendable () async -> BridgeHealthResponse,
-        grabHandler: @escaping @Sendable (BrowserGrabRequest) async -> BridgeGrabResponse
+        grabHandler: @escaping @Sendable (BrowserGrabRequest) async -> BridgeGrabResponse,
+        queueActionHandler: (@Sendable (BridgeQueueActionRequest) async -> BridgeHealthResponse)? = nil,
+        batchGrabHandler: (@Sendable (BridgeBatchGrabRequest) async -> BridgeBatchGrabResponse)? = nil
     ) {
         self.requestedPort = port
         self.healthProvider = healthProvider
         self.grabHandler = grabHandler
+        self.queueActionHandler = queueActionHandler
+        self.batchGrabHandler = batchGrabHandler
     }
 
     deinit {
@@ -318,6 +324,34 @@ public final class LocalBridgeServer: @unchecked Sendable {
                     origin: origin,
                     on: connection
                 )
+            }
+            return
+        }
+
+        if request.method == "POST" && request.path == "/queue", let queueActionHandler {
+            do {
+                let decoded = try JSONDecoder().decode(BridgeQueueActionRequest.self, from: request.body)
+                Task { [queueActionHandler] in
+                    let health = await queueActionHandler(decoded)
+                    let encoded = (try? JSONEncoder().encode(health)) ?? Data("{}".utf8)
+                    self.sendHTTPResponse(status: 200, reason: "OK", body: encoded, origin: origin, on: connection)
+                }
+            } catch {
+                sendError(status: 400, reason: "Bad Request", message: "Invalid /queue JSON payload.", origin: origin, on: connection)
+            }
+            return
+        }
+
+        if request.method == "POST" && request.path == "/batch", let batchGrabHandler {
+            do {
+                let decoded = try JSONDecoder().decode(BridgeBatchGrabRequest.self, from: request.body)
+                Task { [batchGrabHandler] in
+                    let resp = await batchGrabHandler(decoded)
+                    let encoded = (try? JSONEncoder().encode(resp)) ?? Data("{}".utf8)
+                    self.sendHTTPResponse(status: 200, reason: "OK", body: encoded, origin: origin, on: connection)
+                }
+            } catch {
+                sendError(status: 400, reason: "Bad Request", message: "Invalid /batch JSON payload.", origin: origin, on: connection)
             }
             return
         }

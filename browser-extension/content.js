@@ -9,7 +9,23 @@
   let lastURL = window.location.href;
   let lastStreamPollAt = 0;
   let rafPending = false;
+  let throttleTimer = null;
   let lastPointer = { x: null, y: null };
+  let isEdgePointerListening = false;
+
+  function setEdgePointerListener(enabled) {
+    if (enabled === isEdgePointerListening) return;
+    isEdgePointerListening = enabled;
+    if (enabled) {
+      window.addEventListener("mousemove", onPointerMove, { passive: true });
+    } else {
+      window.removeEventListener("mousemove", onPointerMove);
+    }
+  }
+
+  function onPointerMove(e) {
+    scheduleUpdate(e.clientX, e.clientY);
+  }
 
   function maybePollTabStreams() {
     const now = Date.now();
@@ -39,6 +55,7 @@
     const cfg = C.getSiteConfig(siteKey);
 
     if (!globalEnabled || cfg.mode === "hidden") {
+      setEdgePointerListener(false);
       cleanupOtherAdapters("__none__");
       EdgeDock?.hide?.();
       return;
@@ -60,26 +77,40 @@
       adapter.cleanup?.();
     }
 
-    // On optimized sites (YouTube, Facebook, Instagram, X, TikTok, etc.), keep the
-    // video canvas clean unless the user explicitly selected "Edge Dock".
+    // Only track cursor hover when EdgeDock is actually active (zero mousemove overhead on YT/IG/FB/LI/X)
     if (nativeHandled || (cfg.hasNative && cfg.mode !== "edge")) {
+      setEdgePointerListener(false);
       EdgeDock?.hide?.();
     } else {
+      setEdgePointerListener(true);
       EdgeDock?.update?.({ pointerX, pointerY, siteKey });
     }
   }
 
-  function scheduleUpdate(x = null, y = null) {
+  function scheduleUpdate(x = null, y = null, immediate = false) {
     if (document.hidden) return;
     if (x !== null && y !== null) {
       lastPointer = { x, y };
     }
-    if (rafPending) return;
-    rafPending = true;
-    requestAnimationFrame(() => {
-      rafPending = false;
-      runCoordinator(lastPointer.x, lastPointer.y);
-    });
+    if (immediate) {
+      if (rafPending) return;
+      rafPending = true;
+      requestAnimationFrame(() => {
+        rafPending = false;
+        runCoordinator(lastPointer.x, lastPointer.y);
+      });
+      return;
+    }
+    if (throttleTimer) return;
+    throttleTimer = setTimeout(() => {
+      throttleTimer = null;
+      if (rafPending || document.hidden) return;
+      rafPending = true;
+      requestAnimationFrame(() => {
+        rafPending = false;
+        runCoordinator(lastPointer.x, lastPointer.y);
+      });
+    }, 140);
   }
 
   async function syncSettings() {
@@ -106,12 +137,11 @@
     scheduleUpdate();
   });
 
-  window.addEventListener("rmconnect-settings-updated", () => scheduleUpdate());
-  window.addEventListener("mousemove", (e) => scheduleUpdate(e.clientX, e.clientY), { passive: true });
+  window.addEventListener("rmconnect-settings-updated", () => scheduleUpdate(null, null, true));
   window.addEventListener("scroll", () => scheduleUpdate(), { passive: true, capture: true });
   window.addEventListener("resize", () => scheduleUpdate(), { passive: true });
-  window.addEventListener("popstate", () => scheduleUpdate());
-  document.addEventListener("fullscreenchange", () => scheduleUpdate());
+  window.addEventListener("popstate", () => scheduleUpdate(null, null, true));
+  document.addEventListener("fullscreenchange", () => scheduleUpdate(null, null, true));
   document.addEventListener("yt-navigate-finish", () => {
     setTimeout(() => scheduleUpdate(), 120);
     setTimeout(() => scheduleUpdate(), 500);
@@ -157,7 +187,7 @@
 
   setInterval(() => {
     if (!document.hidden) scheduleUpdate();
-  }, 1100);
+  }, 2400);
   syncSettings();
-  scheduleUpdate();
+  scheduleUpdate(null, null, true);
 })();

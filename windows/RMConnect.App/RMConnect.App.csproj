@@ -9,9 +9,9 @@
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <AssemblyName>RMConnect</AssemblyName>
     <RootNamespace>RMConnect.App</RootNamespace>
-    <Version>3.1.0</Version>
-    <AssemblyVersion>3.1.0.0</AssemblyVersion>
-    <FileVersion>3.1.0.0</FileVersion>
+    <Version>3.2.0</Version>
+    <AssemblyVersion>3.2.0.0</AssemblyVersion>
+    <FileVersion>3.2.0.0</FileVersion>
     <Product>RM Connect</Product>
     <Company>byrabbymia</Company>
     <Authors>Rabby (@byrabbymia)</Authors>

@@ -198,12 +198,37 @@
     if (videoEl) {
       add(videoEl.currentSrc);
       add(videoEl.src);
+      add(videoEl.getAttribute?.("data-video-url"));
+      const tryParseSources = (el) => {
+        const ds = el?.getAttribute?.("data-sources");
+        if (!ds) return;
+        try {
+          const parsed = JSON.parse(ds);
+          if (Array.isArray(parsed)) {
+            const sorted = [...parsed].sort((a, b) => Number(b?.["data-bitrate"] || b?.bitrate || 0) - Number(a?.["data-bitrate"] || a?.bitrate || 0));
+            for (const entry of sorted) {
+              add(entry?.src, entry?.type?.includes("mpegurl") ? "HLS" : "MP4");
+            }
+          }
+        } catch {
+          // Ignore invalid JSON
+        }
+      };
+      tryParseSources(videoEl);
+      let cursor = videoEl.parentElement;
+      for (let d = 0; d < 4 && cursor; d += 1) {
+        tryParseSources(cursor);
+        cursor = cursor.parentElement;
+      }
       for (const source of videoEl.querySelectorAll("source")) {
         add(
           source.src || source.getAttribute("src"),
           source.type?.includes("mpegurl") ? "HLS" : "MP4"
         );
       }
+    }
+    if (Array.isArray(state.extraDomStreams)) {
+      for (const s of state.extraDomStreams) add(s);
     }
     return urls;
   }
@@ -408,7 +433,8 @@
     source = "site-native-button",
     videoEl = null,
     explicitStreamURL = null,
-    controller = null
+    controller = null,
+    extraFallbackStreams = []
   }) {
     const siteKey = siteKeyForHost();
     const siteCfg = getSiteConfig(siteKey);
@@ -422,9 +448,10 @@
         : state.settings.autoStart !== false;
 
     const targetURL = explicitStreamURL || url || window.location.href;
-    const domStreams = collectDOMVideoStreams(videoEl).map((s) => s.url);
+    const domStreams = [...(Array.isArray(extraFallbackStreams) ? extraFallbackStreams : []), ...collectDOMVideoStreams(videoEl).map((s) => s.url)];
+    const uniqueDomStreams = Array.from(new Set(domStreams.filter(Boolean)));
     if (videoEl?.tagName === "IFRAME" && videoEl.src?.startsWith("http")) {
-      domStreams.unshift(videoEl.src);
+      uniqueDomStreams.unshift(videoEl.src);
     }
 
     if (activeResetTimer) clearTimeout(activeResetTimer);
@@ -446,7 +473,7 @@
         referer: window.location.href,
         userAgent: navigator.userAgent,
         pageTitle: document.title || null,
-        fallbackStreams: domStreams
+        fallbackStreams: uniqueDomStreams
       });
 
       if (response?.ok) {

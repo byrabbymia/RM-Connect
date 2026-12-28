@@ -80,6 +80,12 @@ function cookieDomainsForURL(targetURL, extraURL = null) {
         domains.add("x.com");
         domains.add("twitter.com");
       }
+      if (host.includes("linkedin.com") || host.includes("licdn.com") || host.includes("lnkd.in")) {
+        domains.add("linkedin.com");
+        domains.add("www.linkedin.com");
+        domains.add("licdn.com");
+        domains.add("dms.licdn.com");
+      }
     } catch {
       // Ignore invalid URL
     }
@@ -136,6 +142,10 @@ function isNoiseChunkOrTracker(urlString) {
   if (lower.includes("bytestart=") || lower.includes("byteend=")) return true;
   if (lower.includes("doubleclick.net") || lower.includes("googlesyndication.com") || lower.includes("google-analytics.com")) return true;
 
+  if (lower.includes(".licdn.com/") && (lower.includes("/dms/image/") || lower.includes(".jpg") || lower.includes(".png") || lower.includes(".webp") || lower.includes(".vtt"))) {
+    return true;
+  }
+
   try {
     const pathname = new URL(urlString).pathname.toLowerCase();
     if (pathname.endsWith(".ts") || pathname.endsWith(".m4s") || pathname.endsWith(".cmfv") || pathname.endsWith(".cmfa")) {
@@ -160,6 +170,7 @@ function classifyMediaStream(details) {
     return null;
   }
 
+  const lower = urlString.toLowerCase();
   const contentType = getHeaderValue(details.responseHeaders, "content-type").toLowerCase().split(";")[0].trim();
   const lenHeader = getHeaderValue(details.responseHeaders, "content-length");
   const sizeBytes = lenHeader ? Number.parseInt(lenHeader, 10) : null;
@@ -178,7 +189,31 @@ function classifyMediaStream(details) {
   let kind = null;
   let priority = 0;
 
-  if (pathname.endsWith(".m3u8") || contentType === "application/vnd.apple.mpegurl" || contentType === "application/x-mpegurl" || contentType === "audio/mpegurl") {
+  // Dedicated classification for LinkedIn DMS video CDN streams (often extensionless paths)
+  if (lower.includes("licdn.com/") && (lower.includes("/playlist/vid") || lower.includes("/dms/playback") || contentType.startsWith("video/") || contentType.includes("mpegurl"))) {
+    if (lower.includes("ambisonics")) return null;
+    if (lower.includes("1080p")) {
+      kind = "LI 1080p";
+      priority = 100;
+      filename = "linkedin-1080p.mp4";
+    } else if (lower.includes("720p")) {
+      kind = "LI 720p";
+      priority = 96;
+      filename = "linkedin-720p.mp4";
+    } else if (lower.includes("hls") || lower.includes(".m3u8") || contentType.includes("mpegurl")) {
+      kind = "LI HLS";
+      priority = 92;
+      filename = "linkedin-hls.m3u8";
+    } else if (lower.includes("480p") || lower.includes("540p")) {
+      kind = "LI 480p";
+      priority = 84;
+      filename = "linkedin-480p.mp4";
+    } else {
+      kind = "LI MP4";
+      priority = 82;
+      filename = "linkedin-video.mp4";
+    }
+  } else if (pathname.endsWith(".m3u8") || contentType === "application/vnd.apple.mpegurl" || contentType === "application/x-mpegurl" || contentType === "audio/mpegurl") {
     kind = "HLS";
     priority = pathname.includes("master") || pathname.includes("playlist") ? 100 : 90;
   } else if (pathname.endsWith(".mpd") || contentType === "application/dash+xml") {
@@ -345,6 +380,7 @@ async function grabMedia({
       ? autoStart
       : settings.autoStart;
   const browserName = detectBrowserName();
+  let streamURLs = Array.isArray(fallbackStreams) ? [...fallbackStreams] : [];
 
   const [sniffed, cookies] = await Promise.all([
     typeof tabId === "number" && tabId >= 0 ? getStreamsForTab(tabId) : Promise.resolve([]),
@@ -355,7 +391,7 @@ async function grabMedia({
       streamURLs.push(s.url);
     }
   }
-  streamURLs = streamURLs.filter((u) => typeof u === "string" && u !== url).slice(0, 8);
+  streamURLs = streamURLs.filter((u) => typeof u === "string" && u !== url).slice(0, 10);
 
   try {
     const response = await fetch(`${BRIDGE_BASE_URL}/grab`, {
@@ -518,6 +554,42 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === "GET_SETTINGS") {
     getSettings().then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "QUEUE_ACTION") {
+    fetch(`${BRIDGE_BASE_URL}/queue`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: message.action, id: message.id || null }),
+      signal: AbortSignal.timeout(1800)
+    })
+      .then((r) => r.json())
+      .then((health) => sendResponse({ online: Boolean(health?.ok), ...health }))
+      .catch((err) => sendResponse({ online: false, error: err?.message || "Bridge unreachable" }));
+    return true;
+  }
+
+  if (message.type === "BATCH_GRAB") {
+    getSettings().then(async (settings) => {
+      try {
+        const res = await fetch(`${BRIDGE_BASE_URL}/batch`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            urls: Array.isArray(message.urls) ? message.urls : [],
+            preset: message.preset || settings.defaultPreset,
+            source: "extension-batch",
+            browserName: detectBrowserName()
+          }),
+          signal: AbortSignal.timeout(2500)
+        });
+        const data = await res.json();
+        sendResponse(data);
+      } catch (err) {
+        sendResponse({ ok: false, message: err?.message || "RM Connect app is offline." });
+      }
+    });
     return true;
   }
 

@@ -46,6 +46,28 @@ public enum YTDLPParser {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    public static func extractBatchURLs(from rawText: String) -> [String] {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return rawText
+                .components(separatedBy: .whitespacesAndNewlines)
+                .map { normalizedURLString($0) }
+                .filter { isValidSupportedURL($0) }
+        }
+        let ns = rawText as NSString
+        let matches = detector.matches(in: rawText, options: [], range: NSRange(location: 0, length: ns.length))
+        var result: [String] = []
+        var seen = Set<String>()
+        for match in matches {
+            if let urlStr = match.url?.absoluteString {
+                let norm = normalizedURLString(urlStr)
+                if isValidSupportedURL(norm) && seen.insert(norm).inserted {
+                    result.append(norm)
+                }
+            }
+        }
+        return result
+    }
+
     public static func buildEnvironment(
         base: [String: String] = ProcessInfo.processInfo.environment,
         additionalBinDirectory: String? = nil
@@ -234,7 +256,11 @@ public enum YTDLPParser {
     }
 
     public static func isDirectStreamOrOpaqueMediaURL(_ rawURL: String) -> Bool {
-        guard let url = URL(string: normalizedURLString(rawURL)) else { return false }
+        let trimmed = normalizedURLString(rawURL)
+        if LinkedInFallbackResolver.isLinkedInCDNStream(trimmed) {
+            return true
+        }
+        guard let url = URL(string: trimmed) else { return false }
         let ext = url.pathExtension.lowercased()
         if ["m3u8", "mpd", "mp4", "m4v", "webm", "mov", "mkv", "mp3", "m4a", "wav", "flac"].contains(ext) {
             return true
@@ -435,8 +461,12 @@ public enum YTDLPParser {
         if lower.contains("youtube") { return "YouTube" }
         if lower.contains("instagram") { return "Instagram" }
         if lower.contains("facebook") || lower == "fb" { return "Facebook" }
+        if lower.contains("linkedin") { return "LinkedIn" }
         if lower.contains("twitter") || lower == "x" { return "X / Twitter" }
         if lower.contains("tiktok") { return "TikTok" }
+        if lower.contains("threads") { return "Threads" }
+        if lower.contains("reddit") { return "Reddit" }
+        if lower.contains("twitch") { return "Twitch" }
         if lower.contains("vimeo") { return "Vimeo" }
         return extractor
     }
@@ -705,6 +735,10 @@ public enum YTDLPParser {
             || lower.contains("no video formats found")
             || lower.contains("unable to extract")
             || lower.contains("requested format is not available")
+            || lower.contains("http error 999")
+            || lower.contains("http error 429")
+            || lower.contains("redirected to the login page")
+            || lower.contains("request denied")
     }
 
     public static func isDRMProtectionError(_ lines: [String]) -> Bool {
@@ -737,6 +771,9 @@ public enum YTDLPParser {
         }
         if isInstagramAuth {
             return "Instagram requires logged-in cookies (anonymous rate limit). Grant Full Disk Access for \(requestedBrowserName) in Privacy Settings or import a cookies.txt file."
+        }
+        if lower.contains("[linkedin]") || lower.contains("linkedin.com") {
+            return "LinkedIn blocked direct extraction or requires login cookies for this post. Open the post in Chrome/Edge and click RM Connect (so it grabs the signed licdn.com stream + session cookies directly)."
         }
         if lower.contains("confirm you’re not a bot") || lower.contains("confirm you're not a bot") {
             return "YouTube requested bot verification. Select a signed-in browser (with Full Disk Access) or import a cookies.txt file."

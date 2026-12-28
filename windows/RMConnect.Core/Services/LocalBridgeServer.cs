@@ -36,6 +36,8 @@ public sealed class LocalBridgeServer : IDisposable
     private readonly int _requestedPort;
     private readonly Func<Task<BridgeHealthResponse>> _healthProvider;
     private readonly Func<BrowserGrabRequest, Task<BridgeGrabResponse>> _grabHandler;
+    private readonly Func<BridgeQueueActionRequest, Task<BridgeHealthResponse>>? _queueActionHandler;
+    private readonly Func<BridgeBatchGrabRequest, Task<BridgeBatchGrabResponse>>? _batchGrabHandler;
 
     private readonly object _lock = new();
     private TcpListener? _listener;
@@ -46,11 +48,15 @@ public sealed class LocalBridgeServer : IDisposable
     public LocalBridgeServer(
         int port,
         Func<Task<BridgeHealthResponse>> healthProvider,
-        Func<BrowserGrabRequest, Task<BridgeGrabResponse>> grabHandler)
+        Func<BrowserGrabRequest, Task<BridgeGrabResponse>> grabHandler,
+        Func<BridgeQueueActionRequest, Task<BridgeHealthResponse>>? queueActionHandler = null,
+        Func<BridgeBatchGrabRequest, Task<BridgeBatchGrabResponse>>? batchGrabHandler = null)
     {
         _requestedPort = port;
         _healthProvider = healthProvider;
         _grabHandler = grabHandler;
+        _queueActionHandler = queueActionHandler;
+        _batchGrabHandler = batchGrabHandler;
     }
 
     public int CurrentPort { get { lock (_lock) return _activePort; } }
@@ -302,6 +308,48 @@ public sealed class LocalBridgeServer : IDisposable
             var result = await _grabHandler(decoded).ConfigureAwait(false);
             var json = JsonSerializer.SerializeToUtf8Bytes(result);
             await SendResponseAsync(stream, 200, "OK", json, origin).ConfigureAwait(false);
+            return;
+        }
+
+        if (req.Method == "POST" && req.Path == "/queue" && _queueActionHandler != null)
+        {
+            try
+            {
+                var decoded = JsonSerializer.Deserialize<BridgeQueueActionRequest>(req.Body);
+                if (decoded == null)
+                {
+                    await SendErrorAsync(stream, 400, "Bad Request", "Invalid /queue JSON payload.", origin).ConfigureAwait(false);
+                    return;
+                }
+                var health = await _queueActionHandler(decoded).ConfigureAwait(false);
+                var json = JsonSerializer.SerializeToUtf8Bytes(health);
+                await SendResponseAsync(stream, 200, "OK", json, origin).ConfigureAwait(false);
+            }
+            catch
+            {
+                await SendErrorAsync(stream, 400, "Bad Request", "Invalid /queue JSON payload.", origin).ConfigureAwait(false);
+            }
+            return;
+        }
+
+        if (req.Method == "POST" && req.Path == "/batch" && _batchGrabHandler != null)
+        {
+            try
+            {
+                var decoded = JsonSerializer.Deserialize<BridgeBatchGrabRequest>(req.Body);
+                if (decoded == null)
+                {
+                    await SendErrorAsync(stream, 400, "Bad Request", "Invalid /batch JSON payload.", origin).ConfigureAwait(false);
+                    return;
+                }
+                var resp = await _batchGrabHandler(decoded).ConfigureAwait(false);
+                var json = JsonSerializer.SerializeToUtf8Bytes(resp);
+                await SendResponseAsync(stream, 200, "OK", json, origin).ConfigureAwait(false);
+            }
+            catch
+            {
+                await SendErrorAsync(stream, 400, "Bad Request", "Invalid /batch JSON payload.", origin).ConfigureAwait(false);
+            }
             return;
         }
 

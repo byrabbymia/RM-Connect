@@ -290,9 +290,13 @@ private struct MenuBarStatusLabel: View {
 
             if service.stage.isActive {
                 let speed = service.progress.speedText
-                Text(speed == "--" ? service.progress.percentText : "\(service.progress.percentText) • \(speed)")
+                let suffix = service.downloadQueue.isEmpty ? "" : " (+\(service.downloadQueue.count))"
+                Text(speed == "--" ? "\(service.progress.percentText)\(suffix)" : "\(service.progress.percentText) • \(speed)\(suffix)")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .monospacedDigit()
+            } else if service.justCompletedFlash {
+                Text("Saved ✓")
+                    .font(.system(size: 10.5, weight: .bold))
             } else if !service.downloadQueue.isEmpty {
                 Text("Q:\(service.downloadQueue.count)")
                     .font(.system(size: 10.5, weight: .bold, design: .monospaced))

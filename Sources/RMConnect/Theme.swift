@@ -71,24 +71,24 @@ struct ThemePalette {
             return ThemePalette(
                 mode: mode,
                 usesGlassMaterial: true,
-                nsMaterial: .underWindowBackground,
-                windowTint: Color(hex: 0x0D1220, alpha: 0.36),
-                background: Color.clear,
-                card: Color(hex: 0xF5F6FA, alpha: 0.08),
+                nsMaterial: .hudWindow,
+                windowTint: Color(hex: 0x0B101B, alpha: 0.44),
+                background: Color(hex: 0x0B101B, alpha: 0.24),
+                card: Color(hex: 0xF5F6FA, alpha: 0.085),
                 cardElevated: Color(hex: 0xF5F6FA, alpha: 0.14),
-                inputFill: Color(hex: 0x080B12, alpha: 0.38),
-                terminalFill: Color(hex: 0x080B12, alpha: 0.62),
-                border: Color(hex: 0xF5F6FA, alpha: 0.20),
-                borderHover: Color(hex: 0x315CFF, alpha: 0.76),
-                specularTop: Color(hex: 0xF5F6FA, alpha: 0.32),
+                inputFill: Color(hex: 0x080B12, alpha: 0.42),
+                terminalFill: Color(hex: 0x080B12, alpha: 0.65),
+                border: Color(hex: 0xF5F6FA, alpha: 0.18),
+                borderHover: Color(hex: 0x315CFF, alpha: 0.78),
+                specularTop: Color(hex: 0xF5F6FA, alpha: 0.28),
                 accent: electricBlue,
                 accentHover: Color(hex: 0x4D73FF),
                 accentPressed: Color(hex: 0x2549DC),
                 accentSoft: Color(hex: 0x315CFF, alpha: 0.22),
                 accentForeground: offWhite,
                 textPrimary: offWhite,
-                textSecondary: Color(hex: 0xAAB7D1, alpha: 0.92),
-                textMuted: Color(hex: 0xAAB7D1, alpha: 0.60),
+                textSecondary: Color(hex: 0xAAB7D1, alpha: 0.94),
+                textMuted: Color(hex: 0xAAB7D1, alpha: 0.62),
                 success: Color(hex: 0x34D399),
                 warning: Color(hex: 0xFBBF24),
                 error: Color(hex: 0xF87171)
@@ -198,56 +198,17 @@ struct GlassWindowBackdrop: View {
                 palette.windowTint
                     .ignoresSafeArea()
 
-                // Subtle Electric Blue radial aura & curved glass frame motif matching @byrabbymia brand identity
                 RadialGradient(
                     colors: [
-                        ThemePalette.electricBlue.opacity(palette.mode == .appleGlass ? 0.14 : 0.19),
+                        ThemePalette.electricBlue.opacity(palette.mode == .appleGlass ? 0.13 : 0.17),
                         Color.clear
                     ],
                     center: .topLeading,
-                    startRadius: 20,
-                    endRadius: 360
+                    startRadius: 16,
+                    endRadius: 340
                 )
-                .ignoresSafeArea()
-
-                GeometryReader { geo in
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 48, style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        ThemePalette.electricBlue.opacity(0.28),
-                                        ThemePalette.coolGray.opacity(0.06),
-                                        Color.clear
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 1.4
-                            )
-                            .frame(width: geo.size.width * 0.72, height: geo.size.height * 0.56)
-                            .rotationEffect(.degrees(-8))
-                            .offset(x: geo.size.width * 0.24, y: -geo.size.height * 0.18)
-
-                        RoundedRectangle(cornerRadius: 44, style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        Color.clear,
-                                        ThemePalette.electricBlue.opacity(0.20)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 1.0
-                            )
-                            .frame(width: geo.size.width * 0.58, height: geo.size.height * 0.42)
-                            .rotationEffect(.degrees(-8))
-                            .offset(x: -geo.size.width * 0.26, y: geo.size.height * 0.34)
-                    }
-                    .drawingGroup(opaque: false)
-                    .allowsHitTesting(false)
-                }
+                .drawingGroup(opaque: false)
+                .allowsHitTesting(false)
                 .ignoresSafeArea()
             } else {
                 ThemePalette.inkBlack

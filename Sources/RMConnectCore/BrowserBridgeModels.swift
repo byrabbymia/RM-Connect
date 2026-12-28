@@ -136,9 +136,13 @@ public struct QueuedGrabRequest: Identifiable, Equatable, Sendable {
         if lower.contains("youtube.com") || lower.contains("youtu.be") { return "YouTube" }
         if lower.contains("instagram.com") { return "Instagram" }
         if lower.contains("facebook.com") || lower.contains("fb.watch") { return "Facebook" }
+        if lower.contains("linkedin.com") || lower.contains("lnkd.in") || lower.contains("licdn.com") { return "LinkedIn" }
         if lower.contains("tiktok.com") { return "TikTok" }
         if lower.contains("://x.com") || lower.contains(".x.com") || lower.contains("twitter.com") { return "X" }
+        if lower.contains("threads.net") || lower.contains("threads.com") { return "Threads" }
+        if lower.contains("reddit.com") { return "Reddit" }
         if lower.contains("vimeo.com") { return "Vimeo" }
+        if lower.contains("twitch.tv") { return "Twitch" }
         return "Web"
     }
 
@@ -202,7 +206,7 @@ public struct BridgeHealthResponse: Codable, Equatable, Sendable {
     public init(
         ok: Bool,
         app: String = "RM Connect",
-        version: String = "3.1.0",
+        version: String = "3.2.0",
         port: Int,
         stage: String,
         percent: Double,
@@ -267,6 +271,55 @@ public struct BridgeGrabResponse: Codable, Equatable, Sendable {
         self.preset = preset
         self.action = action
         self.cookiesSynced = cookiesSynced
+        self.message = message
+    }
+}
+
+public struct BridgeQueueActionRequest: Codable, Equatable, Sendable {
+    public let action: String
+    public let id: String?
+
+    public init(action: String, id: String? = nil) {
+        self.action = action
+        self.id = id
+    }
+}
+
+public struct BridgeBatchGrabRequest: Codable, Equatable, Sendable {
+    public let urls: [String]
+    public let preset: FormatPreset?
+    public let source: String?
+    public let browserName: String?
+    public let cookies: [BrowserCookieItem]?
+    public let userAgent: String?
+
+    public init(
+        urls: [String],
+        preset: FormatPreset? = nil,
+        source: String? = nil,
+        browserName: String? = nil,
+        cookies: [BrowserCookieItem]? = nil,
+        userAgent: String? = nil
+    ) {
+        self.urls = urls
+        self.preset = preset
+        self.source = source
+        self.browserName = browserName
+        self.cookies = cookies
+        self.userAgent = userAgent
+    }
+}
+
+public struct BridgeBatchGrabResponse: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let addedCount: Int
+    public let queueCount: Int
+    public let message: String
+
+    public init(ok: Bool, addedCount: Int, queueCount: Int, message: String) {
+        self.ok = ok
+        self.addedCount = addedCount
+        self.queueCount = queueCount
         self.message = message
     }
 }

@@ -5,6 +5,8 @@ struct URLInputCard: View {
     @ObservedObject var service: YTDLPService
     @FocusState private var isURLFocused: Bool
     @Environment(\.palette) private var palette
+    @StateObject private var batchOpenBox = StateBox(false)
+    @StateObject private var batchLinksBox = StateBox("")
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -14,7 +16,7 @@ struct URLInputCard: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(isURLFocused ? palette.accent : palette.textMuted)
 
-                    TextField("Paste video link (YouTube, Instagram, X, TikTok, Vimeo, .m3u8)…", text: $service.urlInput)
+                    TextField("Paste YouTube, LinkedIn, Instagram, X, TikTok, Vimeo, or .m3u8…", text: $service.urlInput)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
                         .foregroundStyle(palette.textPrimary)
@@ -67,6 +69,32 @@ struct URLInputCard: View {
                     service.fetchInfo(force: true)
                 }
 
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        batchOpenBox.value.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "text.badge.plus")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("Batch")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(batchOpenBox.value ? palette.accentForeground : palette.textPrimary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 36)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(batchOpenBox.value ? palette.accent : palette.inputFill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(batchOpenBox.value ? palette.accent : palette.border, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Paste multiple video links at once to queue sequentially")
+
                 if service.stage.isActive {
                     Button {
                         service.enqueueOrDownloadCurrentURL()
@@ -92,7 +120,7 @@ struct URLInputCard: View {
             }
 
             HStack(spacing: 8) {
-                Text("Instant preview on paste • Zero-click extension grab via Menu Bar")
+                Text("Instant preview on paste • Drag & drop URLs/cookies.txt • Zero-click Menu Bar")
                     .font(.system(size: 10.5))
                     .foregroundStyle(palette.textMuted)
 
@@ -121,6 +149,63 @@ struct URLInputCard: View {
                 }
                 .buttonStyle(.plain)
                 .help("Automatically detect & preview copied video links in the background")
+            }
+
+            if batchOpenBox.value {
+                VStack(alignment: .leading, spacing: 6) {
+                    TextEditor(text: $batchLinksBox.value)
+                        .font(.system(size: 11, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .foregroundStyle(palette.textPrimary)
+                        .padding(7)
+                        .frame(height: 78)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(palette.inputFill))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.border, lineWidth: 1))
+
+                    HStack(spacing: 8) {
+                        Text("Paste 5–20 links (one per line) to queue sequentially")
+                            .font(.system(size: 10))
+                            .foregroundStyle(palette.textMuted)
+                        Spacer()
+                        Button("Queue All Links") {
+                            let added = service.enqueueBatchURLs(batchLinksBox.value, sourceLabel: "Desktop Batch")
+                            if added > 0 {
+                                batchLinksBox.value = ""
+                                batchOpenBox.value = false
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(palette.accentForeground)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(palette.accent))
+                        .disabled(batchLinksBox.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            if !service.urlInput.isEmpty, let dup = service.matchingHistoryItem(for: service.urlInput) {
+                HStack(spacing: 7) {
+                    Image(systemName: "clock.badge.checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(palette.warning)
+                    Text("Already downloaded earlier (\(dup.presetLabel) → \(dup.routingLabel))")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(palette.textPrimary)
+                    Spacer()
+                    Button("Reveal File") {
+                        service.revealHistoryItem(dup)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(palette.accent)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 8).fill(palette.warning.opacity(0.11)))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.warning.opacity(0.32), lineWidth: 0.75))
             }
         }
         .padding(12)

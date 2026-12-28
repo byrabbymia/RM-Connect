@@ -49,6 +49,7 @@ public sealed class AppSettingsData
     public bool AutoMonitorClipboard { get; set; } = false;
     public bool LaunchAtLogin { get; set; } = true;
     public bool HasUnlockedCreatorGate { get; set; } = false;
+    public bool DuplicateGuardEnabled { get; set; } = false;
 }
 
 public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
@@ -113,9 +114,11 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
     private bool _autoBringToFrontOnGrab;
     private bool _autoMonitorClipboard;
     private bool _launchAtLogin;
+    private bool _duplicateGuardEnabled;
     private bool _hasUnlockedCreatorGate;
     private bool _isWelcomeGatePresented;
     private readonly Dictionary<CookieBrowser, DateTimeOffset> _failedLocalCookieBrowsers = new();
+    private readonly Dictionary<string, VideoMetadata> _metadataCache = new(StringComparer.OrdinalIgnoreCase);
 
     private VideoMetadata? _metadata;
     private byte[]? _thumbnailBytes;
@@ -176,6 +179,7 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         _autoBringToFrontOnGrab = _settings.AutoBringToFrontOnGrab;
         _autoMonitorClipboard = _settings.AutoMonitorClipboard;
         _launchAtLogin = _settings.LaunchAtLogin;
+        _duplicateGuardEnabled = _settings.DuplicateGuardEnabled;
         _hasUnlockedCreatorGate = _settings.HasUnlockedCreatorGate;
         _isWelcomeGatePresented = !(_platform is HeadlessPlatformServices) && !_hasUnlockedCreatorGate;
 
@@ -424,6 +428,19 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
                 _settings.LaunchAtLogin = value;
                 SaveSettings();
                 _platform.SetLaunchAtLogin(value);
+            }
+        }
+    }
+
+    public bool DuplicateGuardEnabled
+    {
+        get => _duplicateGuardEnabled;
+        set
+        {
+            if (SetField(ref _duplicateGuardEnabled, value))
+            {
+                _settings.DuplicateGuardEnabled = value;
+                SaveSettings();
             }
         }
     }
@@ -739,6 +756,16 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         var fetchKey = $"{normalized}|{cookieSettings.Browser.WireValue()}|{cookieSettings.FilePath ?? ""}|{_requestReferer ?? ""}";
         if (!force && fetchKey == _lastFetchedKey && Metadata != null) return;
 
+        if (!force && _metadataCache.TryGetValue(normalized, out var cachedMeta))
+        {
+            Metadata = cachedMeta;
+            FetchErrorMessage = null;
+            IsFetchingInfo = false;
+            _lastFetchedKey = fetchKey;
+            _ = LoadThumbnailAsync(cachedMeta.ThumbnailUrl);
+            return;
+        }
+
         _autoFetchCts?.Cancel();
         _activeFetchHandle?.Cancel();
         _activeFetchCts?.Cancel();
@@ -770,14 +797,16 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
                 return;
             }
 
-            if (outcome.ExitCode != 0 && YTDLPParser.IsExtractorFallbackEligibleError(outcome.StderrLines))
+            if (outcome.ExitCode != 0 &&
+                (YTDLPParser.IsExtractorFallbackEligibleError(outcome.StderrLines) || LinkedInFallbackResolver.IsLinkedInUrl(normalized)))
             {
-                foreach (var streamUrl in fallbackStreams.Where(s => s != normalized).Take(2))
+                foreach (var streamUrl in fallbackStreams.Where(s => s != normalized).Take(3))
                 {
                     AppendLog(LogLevel.Info, $"Trying sniffed stream for preview: {streamUrl}");
                     var fallbackOutcome = await RunFetchPassWithCookieFallbackAsync(
                         streamUrl, cookieSettings.Browser, cookieSettings.DisplayName, cookieSettings.FilePath,
-                        referer ?? normalized, userAgent, ToolPaths.YtDlpPath, ToolPaths.FfmpegDirectoryPath, env, cts.Token);
+                        referer ?? (LinkedInFallbackResolver.IsLinkedInUrl(normalized) ? "https://www.linkedin.com/" : normalized),
+                        userAgent, ToolPaths.YtDlpPath, ToolPaths.FfmpegDirectoryPath, env, cts.Token);
 
                     if (fallbackOutcome.Cancelled || cts.IsCancellationRequested)
                     {
@@ -790,16 +819,43 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
                     {
                         _isApplyingExtensionState = true;
                         UrlInput = streamUrl;
-                        _requestReferer = referer ?? normalized;
+                        _requestReferer = referer ?? (LinkedInFallbackResolver.IsLinkedInUrl(normalized) ? "https://www.linkedin.com/" : normalized);
                         _isApplyingExtensionState = false;
                         break;
                     }
                 }
             }
 
+            if (outcome.ExitCode != 0 && LinkedInFallbackResolver.IsLinkedInUrl(normalized))
+            {
+                AppendLog(LogLevel.Info, "Resolving LinkedIn media stream via native fallback...");
+                var liResolved = await LinkedInFallbackResolver.ResolveAsync(
+                    normalized, cookieSettings.FilePath, referer ?? normalized, userAgent, cts.Token);
+                if (liResolved != null)
+                {
+                    var liMeta = LinkedInFallbackResolver.SyntheticMetadata(liResolved);
+                    _metadataCache[normalized] = liMeta;
+                    Metadata = liMeta;
+                    FetchErrorMessage = null;
+                    IsFetchingInfo = false;
+                    _requestPageTitle = liResolved.Title;
+                    _requestReferer = "https://www.linkedin.com/";
+                    for (var i = liResolved.AllStreamUrls.Count - 1; i >= 0; i--)
+                    {
+                        var stream = liResolved.AllStreamUrls[i];
+                        if (!_requestFallbackStreams.Contains(stream))
+                            _requestFallbackStreams.Insert(0, stream);
+                    }
+                    AppendLog(LogLevel.Info, $"LinkedIn stream ready: {liMeta.Title}");
+                    _ = LoadThumbnailAsync(liMeta.ThumbnailUrl);
+                    return;
+                }
+            }
+
             if (outcome.ExitCode == 0)
             {
                 var parsed = YTDLPParser.ParseMetadata(outcome.StdoutData);
+                _metadataCache[normalized] = parsed;
                 Metadata = parsed;
                 FetchErrorMessage = null;
                 IsFetchingInfo = false;
@@ -1025,6 +1081,20 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
                         return;
                     }
                 }
+                else if (LinkedInFallbackResolver.IsLinkedInUrl(targetUrl))
+                {
+                    var liResolved = await LinkedInFallbackResolver.ResolveAsync(
+                        targetUrl, effectiveCookiePath, referer ?? targetUrl, userAgent).ConfigureAwait(false);
+                    if (liResolved?.ThumbnailUrl is { } liThumb)
+                    {
+                        var imgBytes = await ThumbnailHttpClient.GetByteArrayAsync(liThumb).ConfigureAwait(false);
+                        var title = YTDLPParser.SanitizedOutputFilename(pageTitle)
+                            ?? YTDLPParser.SanitizedOutputFilename(liResolved.Title)
+                            ?? $"RM-Connect-{liResolved.Id}";
+                        await SaveThumbnailAssetAsync(imgBytes, title, revealAfterSave: false).ConfigureAwait(false);
+                        return;
+                    }
+                }
             }
 
             AppendLog(LogLevel.Warning, $"No downloadable thumbnail image found via {sourceLabel} for: {targetUrl}");
@@ -1097,39 +1167,78 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         _activeDownloadCts = cts;
 
         var preset = SelectedPreset;
-        var referer = _requestReferer;
+        var isLinkedInTarget = LinkedInFallbackResolver.IsLinkedInUrl(normalized) || LinkedInFallbackResolver.IsLinkedInCdnStream(normalized);
+        var referer = _requestReferer ?? (isLinkedInTarget ? "https://www.linkedin.com/" : null);
         var userAgent = _requestUserAgent;
         var pageTitle = _requestPageTitle;
         var fallbackStreams = _requestFallbackStreams.ToList();
         var env = YTDLPParser.BuildEnvironment(additionalBinDirectory: ToolPaths.BundledBinDirectory);
         var titleSnap = Metadata?.Title ?? _requestPageTitle ?? normalized;
-        var platformSnap = Metadata?.Platform ?? "Web";
+        var platformSnap = Metadata?.Platform ?? (isLinkedInTarget ? "LinkedIn" : "Web");
         var routeLabel = route.Category.ShortTag();
 
         try
         {
-            var result = await RunDownloadWithCookieFallbackAsync(
-                normalized, preset, cookieSettings.Browser, cookieSettings.DisplayName, cookieSettings.FilePath,
-                outputDir, referer, userAgent, pageTitle, ToolPaths.YtDlpPath, ToolPaths.FfmpegDirectoryPath, env, cts.Token);
+            var isNonPermalinkFeed = LinkedInFallbackResolver.IsLinkedInUrl(normalized) &&
+                !lowerUrl.Contains("/posts/", StringComparison.Ordinal) &&
+                !lowerUrl.Contains("/learning/", StringComparison.Ordinal) &&
+                !lowerUrl.Contains("urn:li:activity:", StringComparison.Ordinal);
+
+            var directLinkedIn = isNonPermalinkFeed
+                ? fallbackStreams.FirstOrDefault(LinkedInFallbackResolver.IsLinkedInCdnStream)
+                : null;
+
+            var result = directLinkedIn != null
+                ? await RunDownloadWithCookieFallbackAsync(
+                    directLinkedIn, preset, cookieSettings.Browser, cookieSettings.DisplayName, cookieSettings.FilePath,
+                    outputDir, "https://www.linkedin.com/", userAgent, pageTitle, ToolPaths.YtDlpPath, ToolPaths.FfmpegDirectoryPath, env, cts.Token)
+                : await RunDownloadWithCookieFallbackAsync(
+                    normalized, preset, cookieSettings.Browser, cookieSettings.DisplayName, cookieSettings.FilePath,
+                    outputDir, referer, userAgent, pageTitle, ToolPaths.YtDlpPath, ToolPaths.FfmpegDirectoryPath, env, cts.Token);
 
             if (result.Cancelled) return;
 
-            if (result.ExitCode != 0 && YTDLPParser.IsExtractorFallbackEligibleError(_activeDownloadLines))
+            if (result.ExitCode != 0 && LinkedInFallbackResolver.IsLinkedInUrl(normalized))
             {
-                foreach (var streamUrl in fallbackStreams.Where(s => s != normalized).Take(2))
+                AppendLog(LogLevel.Info, "Resolving direct LinkedIn media stream...");
+                var liResolved = await LinkedInFallbackResolver.ResolveAsync(
+                    normalized, cookieSettings.FilePath, referer ?? normalized, userAgent, cts.Token);
+                if (liResolved != null)
                 {
-                    AppendLog(LogLevel.Info, $"Switching to sniffed stream: {streamUrl}");
+                    for (var i = liResolved.AllStreamUrls.Count - 1; i >= 0; i--)
+                    {
+                        var stream = liResolved.AllStreamUrls[i];
+                        if (!fallbackStreams.Contains(stream))
+                            fallbackStreams.Insert(0, stream);
+                    }
+                    pageTitle ??= liResolved.Title;
+                    if (Metadata == null)
+                    {
+                        Metadata = LinkedInFallbackResolver.SyntheticMetadata(liResolved);
+                        _ = LoadThumbnailAsync(Metadata.ThumbnailUrl);
+                    }
+                }
+            }
+
+            if (result.ExitCode != 0 &&
+                (YTDLPParser.IsExtractorFallbackEligibleError(_activeDownloadLines) || LinkedInFallbackResolver.IsLinkedInUrl(normalized)))
+            {
+                foreach (var streamUrl in fallbackStreams.Where(s => s != normalized).Take(3))
+                {
+                    AppendLog(LogLevel.Info, $"Switching to direct stream: {streamUrl}");
                     _capturedOutputPath = null;
                     _activeDownloadLines.Clear();
                     _streamIndex = 0;
                     _highestOverallFraction = 0;
                     _lastProgressEmitUtc = DateTimeOffset.MinValue;
                     _lastLoggedMilestone = -1;
-                    Progress = new DownloadProgress(0, "0%", "--", "--", "", "Downloading sniffed stream...", true);
+                    Progress = new DownloadProgress(0, "0%", "--", "--", "", "Downloading direct stream...", true);
 
                     result = await RunDownloadWithCookieFallbackAsync(
                         streamUrl, preset, cookieSettings.Browser, cookieSettings.DisplayName, cookieSettings.FilePath,
-                        outputDir, referer ?? normalized, userAgent, pageTitle, ToolPaths.YtDlpPath, ToolPaths.FfmpegDirectoryPath, env, cts.Token);
+                        outputDir,
+                        LinkedInFallbackResolver.IsLinkedInUrl(normalized) ? "https://www.linkedin.com/" : (referer ?? normalized),
+                        userAgent, pageTitle, ToolPaths.YtDlpPath, ToolPaths.FfmpegDirectoryPath, env, cts.Token);
 
                     if (result.Cancelled) return;
                     if (result.ExitCode == 0) break;
@@ -1322,6 +1431,18 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
                     var tcs = new TaskCompletionSource<BridgeGrabResponse>();
                     _platform.RunOnMainThread(() => tcs.TrySetResult(HandleIncomingBrowserGrab(req)));
                     return tcs.Task;
+                },
+                queueReq =>
+                {
+                    var tcs = new TaskCompletionSource<BridgeHealthResponse>();
+                    _platform.RunOnMainThread(() => tcs.TrySetResult(HandleQueueBridgeAction(queueReq)));
+                    return tcs.Task;
+                },
+                batchReq =>
+                {
+                    var tcs = new TaskCompletionSource<BridgeBatchGrabResponse>();
+                    _platform.RunOnMainThread(() => tcs.TrySetResult(HandleBatchBridgeGrab(batchReq)));
+                    return tcs.Task;
                 });
 
             var bound = server.Start();
@@ -1349,7 +1470,7 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
     {
         Ok = true,
         App = "RM Connect",
-        Version = "3.1.0",
+        Version = "3.2.0",
         Port = BridgePort,
         Stage = Stage.Kind switch
         {
@@ -1381,6 +1502,69 @@ public sealed class YTDLPService : INotifyPropertyChanged, IDisposable
         FfmpegAvailable = ToolPaths.FfmpegAvailable,
         SupportsExtensionCookies = true
     };
+
+    public BridgeHealthResponse HandleQueueBridgeAction(BridgeQueueActionRequest req)
+    {
+        switch (req.Action?.Trim().ToLowerInvariant())
+        {
+            case "moveup":
+                if (Guid.TryParse(req.Id, out var upId)) MoveQueuedItemUp(upId);
+                break;
+            case "remove":
+                if (Guid.TryParse(req.Id, out var rmId)) RemoveQueuedItem(rmId);
+                break;
+            case "clear":
+                ClearQueue();
+                break;
+            case "startnext":
+                StartNextQueuedItemNow();
+                break;
+            case "cancelactive":
+                CancelDownload();
+                break;
+        }
+        return CurrentBridgeHealth();
+    }
+
+    public BridgeBatchGrabResponse HandleBatchBridgeGrab(BridgeBatchGrabRequest req)
+    {
+        var joined = string.Join("\n", req.Urls ?? new List<string>());
+        var source = req.BrowserName ?? req.Source ?? "Chrome Batch";
+        var added = EnqueueBatchUrls(joined, req.Preset ?? SelectedPreset, source);
+        return new BridgeBatchGrabResponse
+        {
+            Ok = true,
+            AddedCount = added,
+            QueueCount = DownloadQueue.Count,
+            Message = added > 0 ? $"Added {added} link(s) to Up Next Queue." : "No new valid links found."
+        };
+    }
+
+    public int EnqueueBatchUrls(string rawText, FormatPreset? preset = null, string sourceLabel = "Batch Import")
+    {
+        var urls = YTDLPParser.ExtractBatchUrls(rawText);
+        if (urls.Count == 0) return 0;
+
+        var added = 0;
+        var targetPreset = preset ?? SelectedPreset;
+        foreach (var url in urls)
+        {
+            if (DuplicateGuardEnabled && DownloadHistory.Any(h => string.Equals(YTDLPParser.NormalizedUrlString(h.Url), url, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            if (DownloadQueue.Any(q => string.Equals(q.Url, url, StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            EnqueuePreparedItem(new QueuedGrabRequest(Guid.NewGuid(), url, targetPreset, sourceLabel));
+            added++;
+        }
+
+        if (added > 0)
+        {
+            AppendLog(LogLevel.Info, $"Added {added} link(s) to queue from {sourceLabel}.");
+            if (!Stage.IsActive) ProcessNextQueuedGrabIfNeeded();
+        }
+        return added;
+    }
 
     public bool HandleDeepLink(string rawUri)
     {
